@@ -7,14 +7,16 @@
 //!   "worktrees": "~/Developer/worktrees",
 //!   "clones": "~/Developer",
 //!   "state_dir": "~/.local/state/vaglio",
-//!   "review_default": "api"
+//!   "review_default": "api",
+//!   "slack": { "channel": "C0123ABCD", "name": "my-team" }
 //! }
 //! ```
 //!
 //! `worktrees` holds the task worktrees as `<repo>/<name>`; `clones` the main checkouts, as
 //! `<repo>` or `<category>/<repo>`; `state_dir` the files the herdr hook writes (see `source`);
-//! `review_default` is the clone a bare `/pr-review` reviews. `VAGLIO_STATE_DIR` overrides
-//! `state_dir`.
+//! `review_default` is the clone a bare `/pr-review` reviews; `slack` the channel the pull
+//! requests are announced in, by id (a private channel has no other), and the name shown for it.
+//! `VAGLIO_STATE_DIR` overrides `state_dir`.
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -29,6 +31,8 @@ pub struct Config {
     pub clones: PathBuf,
     pub state_dir: PathBuf,
     pub review_default: Option<String>,
+    pub slack_channel: Option<String>,
+    pub slack_name: Option<String>,
 }
 
 pub fn get() -> &'static Config {
@@ -48,11 +52,14 @@ pub fn get() -> &'static Config {
 
 fn from_json(json: &Value, state_override: Option<PathBuf>) -> Config {
     let path = |key: &str, default: &str| expand(json[key].as_str().unwrap_or(default));
+    let text = |v: &Value| v.as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
     Config {
         worktrees: path("worktrees", "~/Developer/worktrees"),
         clones: path("clones", "~/Developer"),
         state_dir: state_override.unwrap_or_else(|| path("state_dir", "~/.local/state/vaglio")),
-        review_default: json["review_default"].as_str().filter(|s| !s.is_empty()).map(str::to_string),
+        review_default: text(&json["review_default"]),
+        slack_channel: text(&json["slack"]["channel"]),
+        slack_name: text(&json["slack"]["name"]),
     }
 }
 
@@ -78,15 +85,21 @@ mod tests {
 
     #[test]
     fn reads_keys_and_falls_back_to_defaults() {
-        let json = serde_json::json!({ "worktrees": "~/wt", "clones": "/src", "review_default": "api" });
+        let json = serde_json::json!({
+            "worktrees": "~/wt", "clones": "/src", "review_default": "api",
+            "slack": { "channel": "C0123ABCD", "name": "" }
+        });
         let config = from_json(&json, None);
         assert_eq!(config.worktrees, home().join("wt"));
         assert_eq!(config.clones, PathBuf::from("/src"));
         assert_eq!(config.state_dir, home().join(".local/state/vaglio"));
         assert_eq!(config.review_default.as_deref(), Some("api"));
+        assert_eq!(config.slack_channel.as_deref(), Some("C0123ABCD"));
+        assert_eq!(config.slack_name, None);
         let empty = from_json(&Value::Null, Some(PathBuf::from("/state")));
         assert_eq!(empty.worktrees, home().join("Developer/worktrees"));
         assert_eq!(empty.state_dir, PathBuf::from("/state"));
         assert_eq!(empty.review_default, None);
+        assert_eq!(empty.slack_channel, None);
     }
 }

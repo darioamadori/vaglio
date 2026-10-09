@@ -4,7 +4,7 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::Paragraph;
+use ratatui::widgets::{Block, Clear, Paragraph};
 use unicode_width::UnicodeWidthStr;
 
 use crate::app::{App, DiffView, Item};
@@ -42,7 +42,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         f.render_widget(Paragraph::new(docs_title(app, area.width)), Rect { height: 1, ..area });
         draw_docs(f, app, body);
         let hints = keys(&[("j/k", "muovi"), ("⏎", "apri"), ("y", "copia link"), ("esc", "lista")]);
-        f.render_widget(Paragraph::new(flash.unwrap_or(hints)), footer);
+        draw_footer(f, app, flash.unwrap_or(hints), footer);
     } else if let Some(view) = app.view.as_mut() {
         view.layout(body.width, body.height);
         let view = app.view.as_ref().unwrap();
@@ -58,7 +58,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
             ("y", "copia path"),
             ("esc", "lista"),
         ]);
-        f.render_widget(Paragraph::new(flash.unwrap_or(hints)), footer);
+        draw_footer(f, app, flash.unwrap_or(hints), footer);
     } else {
         f.render_widget(Paragraph::new(list_title(app, area.width)), Rect { height: 1, ..area });
         // The documents row sits at the foot of the pane, whatever the list's length.
@@ -79,8 +79,91 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         }
         pairs.extend([("y", "copia path"), ("r", "aggiorna"), ("q", "esci")]);
         let hints = keys(&pairs);
-        f.render_widget(Paragraph::new(flash.unwrap_or(hints)), footer);
+        draw_footer(f, app, flash.unwrap_or(hints), footer);
     }
+    if app.announce.is_some() {
+        draw_announce(f, app, area);
+    }
+}
+
+const ANNOUNCE_BUTTON: &str = " PR → team ";
+
+/// The footer: hints or the last message on the left, the button for the team's message on the right.
+fn draw_footer(f: &mut Frame, app: &mut App, left: Line<'static>, area: Rect) {
+    let w = ANNOUNCE_BUTTON.width() as u16;
+    app.announce_button = None;
+    if area.width < w + 20 {
+        f.render_widget(Paragraph::new(left), area);
+        return;
+    }
+    let button = Span::styled(ANNOUNCE_BUTTON, Style::new().fg(Color::Rgb(0, 0, 0)).bg(BLUE).add_modifier(Modifier::BOLD));
+    f.render_widget(Paragraph::new(split_line(left.spans, vec![button], area.width, None)), area);
+    app.announce_button = Some(Rect { x: area.right() - w, width: w, ..area });
+}
+
+/// The popup with the message for the team, over the whole pane: the text, editable, then what
+/// is happening and the buttons.
+fn draw_announce(f: &mut Frame, app: &mut App, popup: Rect) {
+    let Some(a) = app.announce.as_mut() else { return };
+    let hints = if a.can_send {
+        keys(&[("esc", "chiudi"), ("^s", "invia"), ("^y", "copia")])
+    } else {
+        keys(&[("esc", "chiudi"), ("^s", "copia")])
+    };
+    let block = Block::bordered()
+        .border_style(Style::new().fg(BLUE))
+        .title(Span::styled(format!(" messaggio per {} ", a.channel), Style::new().fg(TEXT).add_modifier(Modifier::BOLD)))
+        .title_bottom(hints);
+    let inner = block.inner(popup);
+    f.render_widget(Clear, popup);
+    f.render_widget(block, popup);
+    if inner.height < 3 || inner.width < 10 {
+        return;
+    }
+    let text_area = Rect { x: inner.x + 1, width: inner.width - 1, height: inner.height - 2, ..inner };
+    a.text_area = text_area;
+    let rows = a.editor.rows(text_area.width);
+    a.editor.follow(&rows, text_area.height as usize);
+    let lines: Vec<Line> = rows
+        .iter()
+        .skip(a.editor.scroll)
+        .take(text_area.height as usize)
+        .map(|&r| Line::from(Span::styled(a.editor.row_text(r), Style::new().fg(TEXT))))
+        .collect();
+    f.render_widget(Paragraph::new(lines), text_area);
+    if a.sending.is_none() {
+        let (row, col) = a.editor.cursor_at(&rows);
+        if row >= a.editor.scroll && row < a.editor.scroll + text_area.height as usize {
+            f.set_cursor_position((text_area.x + col as u16, text_area.y + (row - a.editor.scroll) as u16));
+        }
+    }
+
+    // The bottom line: what is going on on the left, the two buttons on the right.
+    let bottom = Rect { y: inner.bottom() - 1, height: 1, ..inner };
+    let status = match (&a.sending, &a.error) {
+        (Some(_), _) => Span::styled(format!(" invio su {}…", a.channel), Style::new().fg(YELLOW)),
+        (None, Some(e)) => Span::styled(format!(" {e}"), Style::new().fg(RED)),
+        (None, None) if !a.can_send => Span::styled(" Slack non configurato", Style::new().fg(DIM)),
+        (None, None) => Span::raw(""),
+    };
+    let close = " Chiudi ";
+    let send = if a.can_send { format!(" Invia su {} ", a.channel) } else { " Copia testo ".to_string() };
+    let send_style = match (a.can_send, a.sending.is_some()) {
+        (_, true) => Style::new().fg(DIM).bg(SELECTED_BG),
+        (true, false) => Style::new().fg(Color::Rgb(0, 0, 0)).bg(GREEN).add_modifier(Modifier::BOLD),
+        (false, false) => Style::new().fg(Color::Rgb(0, 0, 0)).bg(BLUE).add_modifier(Modifier::BOLD),
+    };
+    let buttons = vec![
+        Span::styled(close, Style::new().fg(TEXT).bg(SELECTED_BG)),
+        Span::raw("  "),
+        Span::styled(send.clone(), send_style),
+        Span::raw(" "),
+    ];
+    f.render_widget(Paragraph::new(split_line(vec![status], buttons, bottom.width, None)), bottom);
+    let (cw, sw) = (close.width() as u16, send.width() as u16);
+    let send_x = bottom.right().saturating_sub(sw + 1);
+    a.send_button = Rect { x: send_x, width: sw, ..bottom };
+    a.close_button = Rect { x: send_x.saturating_sub(cw + 2), width: cw, ..bottom };
 }
 
 fn keys(pairs: &[(&str, &str)]) -> Line<'static> {

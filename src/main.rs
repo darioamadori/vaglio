@@ -1,14 +1,17 @@
 //! vaglio: the files a task changed, per worktree, against the branch they will merge into.
 
+mod announce;
 mod app;
 mod clipboard;
 mod config;
 mod diff;
 mod docs;
+mod editor;
 mod git;
 mod jira;
 mod pr;
 mod review;
+mod slack;
 mod source;
 mod ui;
 mod worker;
@@ -39,7 +42,8 @@ vaglio --check-token [PATH]   prova il token Bitbucket sul repo di PATH (default
 vaglio --create-pr PATH [--title T] [--description D]
                               push del branch di PATH e PR draft verso il branch di
                               integrazione; se la PR c'è già, ne stampa solo il link
-vaglio --check-jira KEY       prova il token Jira leggendo lo stato del ticket KEY";
+vaglio --check-jira KEY       prova il token Jira leggendo lo stato del ticket KEY
+vaglio --check-slack          prova il token (o il webhook) Slack senza mandare messaggi";
 
 fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -65,6 +69,11 @@ fn main() -> anyhow::Result<()> {
         println!("{msg}");
         std::process::exit(if ok { 0 } else { 1 });
     }
+    if args.first().is_some_and(|a| a == "--check-slack") {
+        let (ok, msg) = slack::check();
+        println!("{msg}");
+        std::process::exit(if ok { 0 } else { 1 });
+    }
     if args.first().is_some_and(|a| a == "--snapshot") {
         return snapshot(&args[1..]);
     }
@@ -86,6 +95,7 @@ fn main() -> anyhow::Result<()> {
             if app.collect_created() {
                 let _ = poke_tx.send(worker::Poke::All);
             }
+            app.collect_sent();
             terminal.draw(|f| ui::draw(f, &mut app))?;
             if !event::poll(Duration::from_millis(100))? {
                 continue;
@@ -108,6 +118,10 @@ fn main() -> anyhow::Result<()> {
 
 /// Returns false to quit.
 fn handle(app: &mut App, key: KeyEvent, height: u16, poke: &mpsc::Sender<worker::Poke>) -> bool {
+    if app.announce.is_some() {
+        app.announce_key(key);
+        return true;
+    }
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
     if ctrl && key.code == KeyCode::Char('c') {
         return false;
@@ -124,6 +138,10 @@ fn handle(app: &mut App, key: KeyEvent, height: u16, poke: &mpsc::Sender<worker:
         }
         KeyCode::Char('t') => {
             app.open_ticket();
+            return true;
+        }
+        KeyCode::Char('s') => {
+            app.open_announce();
             return true;
         }
         _ => {}
@@ -186,7 +204,10 @@ fn handle_mouse(app: &mut App, mouse: MouseEvent) {
         MouseEventKind::Down(MouseButton::Left) => return app.click(mouse.column, mouse.row),
         _ => return,
     };
-    if app.docs_view.is_some() {
+    if app.announce.is_some() {
+        let code = if delta > 0 { KeyCode::Down } else { KeyCode::Up };
+        app.announce_key(KeyEvent::new(code, KeyModifiers::NONE));
+    } else if app.docs_view.is_some() {
         app.move_doc(delta);
     } else if let Some(view) = app.view.as_mut() {
         view.scroll_by(3 * delta);

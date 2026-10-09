@@ -103,7 +103,8 @@ Every key is optional, and the defaults are these:
   "worktrees": "~/Developer/worktrees",
   "clones": "~/Developer",
   "state_dir": "~/.local/state/vaglio",
-  "review_default": null
+  "review_default": null,
+  "slack": null
 }
 ```
 
@@ -111,7 +112,8 @@ Every key is optional, and the defaults are these:
 and each is named after its repo. `clones` holds the main checkouts, as `<repo>` or
 `<category>/<repo>`, where a review looks for branches no worktree has (see below). `state_dir`
 is `<state>`, the directory the hook writes; `VAGLIO_STATE_DIR` overrides it. `review_default`
-is the clone a bare `/pr-review` reviews.
+is the clone a bare `/pr-review` reviews. `slack` is the channel the team hears about pull
+requests in (see below).
 
 ## Pull requests
 
@@ -154,6 +156,49 @@ Where the pull request is looked up depends on the worktree's `origin`:
   `token ok`, or why Bitbucket refused it (a 401 is a wrong email or token, a 403 names the
   missing scope). It also tries creating a pull request with an empty body, which Bitbucket
   refuses before creating anything: 400 means the token may create them, 403 that it may not. If a 403 names another scope, add that one, and nothing else.
+
+## Telling the team
+
+The **PR → team** button at the bottom right of the pane, or <kbd>s</kbd>, opens a popup with
+a message about the open pull requests on screen, ready to post in the team's channel:
+
+```
+Rework checkout discounts:
+- api: https://bitbucket.org/ws/api/pull-requests/128
+- web: https://bitbucket.org/ws/web/pull-requests/57
+```
+
+The first line is the pull requests' titles without their ticket keys; every line can be edited
+in place (arrows, <kbd>Alt</kbd>-arrows by word, a click moves the cursor). Closing the popup keeps
+the edits for as long as the same pull requests are open. **Invia** (or <kbd>Ctrl-s</kbd>) posts
+the message; <kbd>Ctrl-y</kbd> copies it instead. Without Slack set up, the button is **Copia testo**
+and puts the message on the clipboard, to paste by hand.
+
+To post, vaglio needs a Slack token of its own and the channel:
+
+1. At <https://api.slack.com/apps>, *Create New App* → *From scratch*, in your workspace.
+2. *OAuth & Permissions* → *User Token Scopes* → add `chat:write`, nothing else.
+3. *Install to Workspace* (your admins may have to approve it), then copy the *User OAuth Token*
+   (`xoxp-…`) and store it straight from the clipboard:
+
+   ```sh
+   security add-generic-password -U -s vaglio-slack -a slack -w "$(pbpaste)"
+   pbcopy < /dev/null
+   ```
+
+4. Name the channel in the config, by id: in Slack, the channel's name → *Channel details*, at the
+   bottom. A private channel answers only to its id, and only if you are in it.
+
+   ```json
+   "slack": { "channel": "C0123ABCD", "name": "my-team" }
+   ```
+
+The message goes out as you. An *incoming webhook* URL (`https://hooks.slack.com/services/…`,
+from the app's *Incoming Webhooks* page) works in place of the token, stored the same way; it
+posts in the channel picked when the webhook was made, under the app's name instead of yours.
+`VAGLIO_SLACK_TOKEN` takes either. `vaglio --check-slack` tries the setup without posting
+anything: it asks Slack who the token belongs to and whether it has `chat:write`, or sends the
+webhook an empty message, which Slack refuses when the URL is good.
 
 ## Jira ticket
 
@@ -239,7 +284,8 @@ the pull request show up. A bare `/pr-review` reviews the current branch of the
 
 The wheel scrolls a diff three lines at a time, and moves the selection in the lists. A click
 selects a file or a document, a second click on it opens it; a click on a pull request line opens
-that pull request, and a click on the title the workspace's Jira ticket.
+that pull request, and a click on the title the workspace's Jira ticket. A click on **PR → team**
+opens the message for the team; in its popup, a click places the cursor or presses a button.
 
 ## Keys
 
@@ -257,6 +303,7 @@ that pull request, and a click on the title the workspace's Jira ticket.
 | <kbd>Esc</kbd>, <kbd>q</kbd>, <kbd>h</kbd> | | back to the list |
 | <kbd>p</kbd> | open the pull request | open the pull request |
 | <kbd>t</kbd> | open the Jira ticket the workspace is named after | same |
+| <kbd>s</kbd> | the message for the team about the open pull requests | same |
 | <kbd>y</kbd> | copy the file's path, relative to its worktree | same |
 | <kbd>r</kbd> | refresh now, pull requests included | |
 | <kbd>q</kbd> | quit | |
@@ -302,6 +349,9 @@ vaglio --snapshot 90x24 $'\nfn' ~/some/worktree | less -R   # hunks only, second
 | `src/git.rs` | changed files and per-file diffs |
 | `src/diff.rs` | parses a unified diff into rows: line numbers, syntax colours, changed words |
 | `src/pr.rs` | the pull request of a branch, on Bitbucket or GitHub |
+| `src/announce.rs` | the message for the team: drafted from the open pull requests, edited in a popup |
+| `src/editor.rs` | the popup's text box: editing keys, word wrap, clicks |
+| `src/slack.rs` | posting to a Slack channel, with a user token or a webhook |
 | `src/jira.rs` | the status of the ticket the workspace is named after |
 | `src/docs.rs` | the workspace's design documents, and opening each in its own app |
 | `src/worker.rs` | background thread: file watcher, refresh timer, pull request cache |

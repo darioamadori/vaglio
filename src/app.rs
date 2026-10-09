@@ -2,9 +2,11 @@
 
 use std::path::PathBuf;
 
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::{Position, Rect};
 use unicode_width::UnicodeWidthChar;
 
+use crate::announce::{self, Announce};
 use crate::diff::{self, Kind, Row};
 use crate::docs::Doc;
 use crate::git::{self, FileChange, Tree};
@@ -75,6 +77,12 @@ pub struct App {
     pub docs_row_area: Option<Rect>,
     pub docs_area: Rect,
     pub docs_top: usize,
+    /// The message to the team about the open pull requests, while its popup is open.
+    pub announce: Option<Announce>,
+    /// The text the popup was closed with, and the pull requests it was written for.
+    pub announce_kept: Option<(Vec<String>, String)>,
+    /// Where the last frame drew the button that opens the popup.
+    pub announce_button: Option<Rect>,
 }
 
 impl App {
@@ -98,6 +106,9 @@ impl App {
             docs_row_area: None,
             docs_area: Rect::default(),
             docs_top: 0,
+            announce: None,
+            announce_kept: None,
+            announce_button: None,
         }
     }
 
@@ -357,6 +368,20 @@ impl App {
     /// pull request line, opens that pull request.
     pub fn click(&mut self, column: u16, row: u16) {
         let hit = |r: Rect| r.contains(Position { x: column, y: row });
+        if let Some(a) = self.announce.as_mut() {
+            if hit(a.close_button) {
+                self.close_announce();
+            } else if hit(a.send_button) {
+                self.submit_announce();
+            } else if hit(a.text_area) {
+                a.editor.click(column - a.text_area.x, row - a.text_area.y, a.text_area.width);
+            }
+            return;
+        }
+        if self.announce_button.is_some_and(hit) {
+            self.open_announce();
+            return;
+        }
         if self.docs_view.is_some() {
             let n = self.docs.as_ref().map_or(0, Vec::len);
             let i = self.docs_top + row.saturating_sub(self.docs_area.y) as usize;
@@ -410,6 +435,109 @@ impl App {
                     self.open_pr_of(Some(g));
                 }
             }
+        }
+    }
+
+    /// Opens the popup with the message for the team, drafted from the open pull requests, or
+    /// with the text it was closed with if they are still the same ones.
+    pub fn open_announce(&mut self) {
+        if self.announce.is_some() {
+            return;
+        }
+        let msg = if self.groups.iter().any(|g| g.tree.is_ok() && g.pr.is_none()) {
+            "PR: sto ancora chiedendo"
+        } else {
+            let prs = announce::open_prs(&self.groups);
+            if !prs.is_empty() {
+                let urls: Vec<String> = prs.iter().map(|p| p.url.clone()).collect();
+                let text = match self.announce_kept.take() {
+                    Some((kept, text)) if kept == urls => text,
+                    _ => announce::draft(&prs),
+                };
+                self.announce = Some(Announce::new(urls, &text));
+                return;
+            }
+            "nessuna PR aperta da mandare al team"
+        };
+        self.flash = Some((msg.to_string(), std::time::Instant::now()));
+    }
+
+    /// Closes the popup, keeping its text for the next time. Not while the message is going out.
+    pub fn close_announce(&mut self) {
+        if self.announce.as_ref().is_some_and(|a| a.sending.is_some()) {
+            return;
+        }
+        if let Some(a) = self.announce.take() {
+            self.announce_kept = Some((a.urls, a.editor.text()));
+        }
+    }
+
+    /// The popup's main button: posts the message to Slack, or copies it when Slack is not set up.
+    pub fn submit_announce(&mut self) {
+        let Some(a) = self.announce.as_mut() else { return };
+        if a.sending.is_some() {
+            return;
+        }
+        if !a.can_send {
+            return self.copy_announce();
+        }
+        let text = a.editor.text().trim().to_string();
+        if text.is_empty() {
+            a.error = Some("il messaggio è vuoto".into());
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(crate::slack::send(&text));
+        });
+        a.sending = Some(rx);
+        a.error = None;
+    }
+
+    pub fn copy_announce(&mut self) {
+        let Some(a) = self.announce.as_mut() else { return };
+        if crate::clipboard::copy(a.editor.text().trim()) {
+            self.close_announce();
+            self.flash = Some(("messaggio copiato: incollalo su Slack".into(), std::time::Instant::now()));
+        } else {
+            a.error = Some("non riesco a copiare negli appunti".into());
+        }
+    }
+
+    /// A key while the popup is open: all of them go to the text, but closing, sending and copying.
+    pub fn announce_key(&mut self, key: KeyEvent) {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        match key.code {
+            KeyCode::Esc => self.close_announce(),
+            KeyCode::Char('c') if ctrl => self.close_announce(),
+            KeyCode::Char('s') if ctrl => self.submit_announce(),
+            KeyCode::Char('y') if ctrl => self.copy_announce(),
+            _ => {
+                if let Some(a) = self.announce.as_mut().filter(|a| a.sending.is_none()) {
+                    a.editor.key(key, a.text_area.width);
+                }
+            }
+        }
+    }
+
+    /// The message the popup was posting, once Slack answers: the popup closes, or shows why not.
+    pub fn collect_sent(&mut self) {
+        let Some(a) = self.announce.as_mut() else { return };
+        let Some(rx) = &a.sending else { return };
+        let result = match rx.try_recv() {
+            Ok(result) => result,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => Err("invio interrotto".into()),
+        };
+        a.sending = None;
+        match result {
+            Ok(()) => {
+                let msg = format!("inviato su {}", a.channel);
+                self.announce = None;
+                self.announce_kept = None;
+                self.flash = Some((msg, std::time::Instant::now()));
+            }
+            Err(e) => a.error = Some(e),
         }
     }
 
@@ -619,6 +747,40 @@ mod tests {
         assert!(app.view.is_none());
         app.click(5, 4);
         assert_eq!(app.view.as_ref().map(|v| v.file.path.as_str()), Some("b.rs"));
+    }
+
+    #[test]
+    fn the_team_popup_keeps_its_edits_until_the_pull_requests_change() {
+        let mut app = app_with_two_files();
+        app.open_announce();
+        assert!(app.announce.is_none(), "the pull request is still being asked for");
+        let pr = crate::pr::Pr { id: 7, title: "AB-1: Faster search".into(), state: "OPEN".into(), draft: true, url: "https://example.com/pr/7".into() };
+        app.groups[0].pr = Some(PrStatus::Found(pr));
+        app.open_announce();
+        let text = |app: &App| app.announce.as_ref().map(|a| a.editor.text());
+        assert_eq!(text(&app).as_deref(), Some("Faster search:\n- repo: https://example.com/pr/7"));
+        app.announce_key(KeyEvent::new(KeyCode::Char('!'), KeyModifiers::NONE));
+        app.announce_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(app.announce.is_none());
+        app.open_announce();
+        assert!(text(&app).is_some_and(|t| t.ends_with("/pr/7!")));
+        // The close button, where the last frame drew it.
+        app.announce.as_mut().unwrap().close_button = Rect { x: 40, y: 9, width: 8, height: 1 };
+        app.click(43, 9);
+        assert!(app.announce.is_none());
+        app.groups[0].pr = Some(PrStatus::Missing { new_url: String::new() });
+        app.open_announce();
+        assert!(app.announce.is_none(), "no open pull request, nothing to send");
+    }
+
+    #[test]
+    fn the_footer_button_opens_the_team_popup() {
+        let mut app = app_with_two_files();
+        let pr = crate::pr::Pr { id: 7, title: "x".into(), state: "OPEN".into(), draft: false, url: "https://example.com/pr/7".into() };
+        app.groups[0].pr = Some(PrStatus::Found(pr));
+        app.announce_button = Some(Rect { x: 60, y: 11, width: 11, height: 1 });
+        app.click(65, 11);
+        assert!(app.announce.is_some());
     }
 
     #[test]
