@@ -1,5 +1,7 @@
-//! A review workspace: one where `/pr-review` was run. From then on vaglio shows the pull request
-//! under review instead of the workspace's worktrees, whatever the chats touch.
+//! A review: what `/pr-review` was run on in a workspace. It never hides the workspace's
+//! worktrees: its pull request joins the list only for a repo the workspace has no worktree in,
+//! so a review of the pull request written there changes nothing, and a workspace opened just
+//! to review shows that pull request.
 //!
 //! The hook saves what followed `/pr-review` (a pull request link, a branch name, or a sentence
 //! naming one) to `<state>/review/<workspace id>`; each new `/pr-review` replaces it. Here it
@@ -189,6 +191,15 @@ fn locate_everywhere(branch: &str) -> Vec<Target> {
         }
     }
     found.into_iter().map(|(_, t)| t).collect()
+}
+
+/// The repo a target shows: a worktree's, or a main checkout's own name; nothing when missing.
+pub fn repo_of(target: &Target) -> Option<OsString> {
+    match target {
+        Target::Live(root) if root.starts_with(worktrees_dir()) => worktree_repo(root),
+        Target::Live(root) | Target::Ref { root, .. } => root.file_name().map(|n| n.to_owned()),
+        Target::Missing { .. } => None,
+    }
 }
 
 /// The repo a worktree under `<worktrees>/<repo>/<slug>` belongs to.

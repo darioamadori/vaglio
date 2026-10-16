@@ -49,12 +49,14 @@ pub fn load_group(target: &Target) -> Group {
     Group { root, tree, pr: None }
 }
 
-/// What to show: the pull request under review in a review workspace, the worktrees otherwise.
+/// What to show: the workspace's worktrees, always, plus the pull request under review for a
+/// repo the workspace has none in (one checkout per repo). The flag says a review group is shown.
 /// `resolved` caches the review's resolution, which may fetch; `refresh` forces a new one.
 pub fn targets(source: &Source, resolved: &mut Option<(String, Instant, Vec<Target>)>, refresh: bool) -> (Vec<Target>, Option<PathBuf>, bool) {
+    let roots = source.roots();
+    let list: Vec<Target> = roots.list.into_iter().map(Target::Live).collect();
     let Some(args) = source.review_args() else {
-        let found = source.roots();
-        return (found.list.into_iter().map(Target::Live).collect(), found.current, false);
+        return (list, roots.current, false);
     };
     let stale = match resolved.as_ref() {
         None => true,
@@ -70,7 +72,27 @@ pub fn targets(source: &Source, resolved: &mut Option<(String, Instant, Vec<Targ
         let found = review::resolve(&args);
         *resolved = Some((args, Instant::now(), found));
     }
-    (resolved.iter().flat_map(|(_, _, found)| found.clone()).collect(), None, true)
+    let review = resolved.as_ref().map(|(_, _, found)| found.as_slice()).unwrap_or_default();
+    let (list, in_review) = with_review(list, review);
+    (list, roots.current, in_review)
+}
+
+/// The workspace's targets followed by the review's for the repos they leave out. A review
+/// that found nothing shows only in a workspace with nothing else to show.
+fn with_review(mut list: Vec<Target>, review: &[Target]) -> (Vec<Target>, bool) {
+    let shown: Vec<_> = list.iter().filter_map(review::repo_of).collect();
+    let empty = list.is_empty();
+    let extra: Vec<Target> = review
+        .iter()
+        .filter(|t| match review::repo_of(t) {
+            Some(repo) => !shown.contains(&repo),
+            None => empty,
+        })
+        .cloned()
+        .collect();
+    let in_review = !extra.is_empty();
+    list.extend(extra);
+    (list, in_review)
 }
 
 pub fn spawn(source: Source, out: Sender<Snapshot>, poke: Sender<Poke>, pokes: Receiver<Poke>) {
@@ -190,5 +212,30 @@ fn run(source: Source, out: Sender<Snapshot>, poke: Sender<Poke>, pokes: Receive
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source::worktrees_dir;
+
+    #[test]
+    fn a_review_never_hides_the_workspace() {
+        let wt = |repo: &str, name: &str| Target::Live(worktrees_dir().join(repo).join(name));
+        let space = vec![wt("api", "AB-1-x"), wt("web", "AB-2-y")];
+        let other = Target::Ref { root: PathBuf::from("/src/docs"), head: "origin/AB-4".into(), base: "origin/main".into() };
+        let missing = Target::Missing { what: "AB-9".into(), why: "?".into() };
+
+        // The pull request written here: nothing changes.
+        assert_eq!(with_review(space.clone(), &[wt("web", "AB-2-y")]), (space.clone(), false));
+        // Another pull request of a repo already shown: the workspace's worktree stays the one.
+        assert_eq!(with_review(space.clone(), &[wt("web", "AB-3-z")]), (space.clone(), false));
+        // A repo the workspace has no worktree in joins the list, after the workspace's.
+        assert_eq!(with_review(space.clone(), &[other.clone()]), ([space.clone(), vec![other.clone()]].concat(), true));
+        // A workspace opened just to review shows the review, or why it is missing.
+        assert_eq!(with_review(Vec::new(), &[other.clone()]), (vec![other], true));
+        assert_eq!(with_review(Vec::new(), &[missing.clone()]), (vec![missing.clone()], true));
+        assert_eq!(with_review(space.clone(), &[missing]), (space, false));
     }
 }

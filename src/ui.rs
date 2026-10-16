@@ -238,7 +238,7 @@ fn split_line(mut left: Vec<Span<'static>>, right: Vec<Span<'static>>, total: u1
     }
 }
 
-/// The badge a review workspace carries on every screen, so it is never taken for a task's.
+/// The badge on every screen while the list shows a pull request under review.
 fn review_badge(app: &App) -> Vec<Span<'static>> {
     if !app.review {
         return Vec::new();

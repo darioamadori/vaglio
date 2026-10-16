@@ -30,7 +30,7 @@ pub struct Snapshot {
     pub groups: Vec<Group>,
     /// The workspace's design documents; `None` when vaglio runs outside herdr.
     pub docs: Option<Vec<Doc>>,
-    /// A review workspace: the one group is the pull request under review.
+    /// A group of the list is the pull request under review.
     pub review: bool,
 }
 

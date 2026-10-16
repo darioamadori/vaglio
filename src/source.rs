@@ -6,8 +6,8 @@
 //! lands; the rest of the workspace follows, for a task spread over several repos. With neither,
 //! the list is empty until a chat starts one: a main checkout is not a task's work. The design
 //! documents the workspace's chats wrote are listed in `<state>/docs/<workspace id>` (see `docs`).
-//! A workspace where `/pr-review` ran has `<state>/review/<workspace id>` and shows the pull
-//! request under review instead (see `review`).
+//! A workspace where `/pr-review` ran has `<state>/review/<workspace id>`: its pull request joins
+//! the list for a repo the workspace has no worktree in (see `review`).
 //!
 //! Paths given on the command line replace all of that. Outside herdr, with no paths, vaglio
 //! shows the repo it was started in.

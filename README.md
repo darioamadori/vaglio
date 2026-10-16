@@ -250,9 +250,10 @@ claude.ai or Notion, and `.md` files that still exist. The row shows only inside
 
 ## Review workspaces
 
-A workspace where `/pr-review` was run is a review workspace from then on. Instead of the
-workspace's worktrees, vaglio shows the pull request under review, with a yellow **REVIEW**
-badge in every title so it is never mistaken for a task's pane:
+`/pr-review` never hides the workspace's worktrees. Its pull request joins the list only for a
+repo the workspace has no worktree in, since a workspace shows one checkout per repo: reviewing
+the pull request written there changes nothing, and a workspace opened just to review shows that
+pull request. While it is in the list, every title carries a yellow **REVIEW** badge:
 
 ```
  REVIEW  PR 128                                                    4 file
