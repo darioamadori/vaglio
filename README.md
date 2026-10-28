@@ -120,8 +120,11 @@ requests in (see below).
 Under each worktree's header, vaglio shows the pull request of its branch (number, DRAFT /
 OPEN / MERGED / DECLINED, title), or **nessuna PR** in red when the branch has none yet.
 <kbd>p</kbd> opens it in the browser; when there is none, it pushes the branch and opens a draft
-pull request into the integration branch, titled after the branch's first commit. Lookups are
-refreshed every minute; <kbd>r</kbd> forces one.
+pull request into the integration branch, titled after the branch's first commit. Every vaglio
+on the machine shares the answers (`~/.cache/vaglio`, or `$XDG_CACHE_HOME/vaglio`), so however
+many panes are open, an open or missing pull request is asked for once every two minutes and a
+merged or declined one every half hour; <kbd>r</kbd> forces a lookup. After a 429 from Bitbucket
+every pane leaves it alone for ten minutes and keeps showing what it had.
 
 A chat opens the same draft from the command line, with vaglio's token, which it never sees:
 
@@ -205,7 +208,7 @@ webhook an empty message, which Slack refuses when the URL is good.
 When the herdr workspace's name carries a ticket key (`AB-12 widget`), the title shows the
 ticket's status next to it: grey while it is to do, blue in progress, green once done. The key
 is underlined; a click on the title, or <kbd>t</kbd>, opens the ticket in the browser. The status
-is asked for every minute, and on <kbd>r</kbd>. Renaming the workspace in herdr shows within
+is asked for every two minutes, shared by every pane like the pull requests, and on <kbd>r</kbd>. Renaming the workspace in herdr shows within
 a few seconds, key and status included.
 
 It needs an Atlassian email and API token of its own, and the Jira site. Create the token at
@@ -350,6 +353,7 @@ vaglio --snapshot 90x24 $'\nfn' ~/some/worktree | less -R   # hunks only, second
 | `src/git.rs` | changed files and per-file diffs |
 | `src/diff.rs` | parses a unified diff into rows: line numbers, syntax colours, changed words |
 | `src/pr.rs` | the pull request of a branch, on Bitbucket or GitHub |
+| `src/cache.rs` | the Bitbucket, GitHub and Jira answers every vaglio on the machine shares |
 | `src/announce.rs` | the message for the team: drafted from the open pull requests, edited in a popup |
 | `src/editor.rs` | the popup's text box: editing keys, word wrap, clicks |
 | `src/slack.rs` | posting to a Slack channel, with a user token or a webhook |

@@ -6,6 +6,9 @@
 //! password = the token, comment = the site). A classic token is answered on the site itself, a
 //! token with scopes only through `api.atlassian.com`; vaglio tries the site, then the gateway.
 
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::pr::{curl_get, keychain};
@@ -21,7 +24,7 @@ pub struct Ticket {
     pub status: Option<TicketStatus>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TicketStatus {
     NoCredentials,
     /// `category` is Jira's status category: `new`, `indeterminate` or `done`.
@@ -59,6 +62,17 @@ pub fn key_in(label: &str) -> Option<String> {
 pub fn browse_url(key: &str) -> Option<String> {
     let site = std::env::var("VAGLIO_JIRA_SITE").ok().filter(|s| !s.is_empty()).or_else(|| keychain(KEYCHAIN_SERVICE)?.comment)?;
     Some(format!("https://{}/browse/{key}", bare_site(&site)))
+}
+
+/// What the panes show: `lookup`'s answer as the last vaglio to ask got it (`cache`), asked for
+/// again after two minutes, one after an error, or on `force`. `None` while another vaglio is
+/// asking and no answer is stored yet.
+pub fn status(key: &str, force: bool) -> Option<TicketStatus> {
+    let fresh = |status: &TicketStatus| match status {
+        TicketStatus::Found { .. } => Duration::from_secs(120),
+        _ => Duration::from_secs(60),
+    };
+    crate::cache::shared(&format!("jira/{key}"), force, fresh, |_| Some(lookup(key)))
 }
 
 pub fn lookup(key: &str) -> TicketStatus {

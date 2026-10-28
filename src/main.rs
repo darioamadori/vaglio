@@ -2,6 +2,7 @@
 
 mod announce;
 mod app;
+mod cache;
 mod clipboard;
 mod config;
 mod diff;
@@ -230,13 +231,13 @@ fn snapshot(args: &[String]) -> anyhow::Result<()> {
         .iter()
         .map(|target| {
             let mut group = worker::load_group(target);
-            group.pr = group.tree.as_ref().ok().map(|t| pr::lookup(&group.root, &t.branch));
+            group.pr = group.tree.as_ref().ok().and_then(|t| pr::status(&group.root, &t.branch, false));
             group
         })
         .collect();
     let label = source.label();
     let ticket = label.as_deref().and_then(jira::key_in).map(|key| jira::Ticket {
-        status: Some(jira::lookup(&key)),
+        status: jira::status(&key, false),
         url: jira::browse_url(&key),
         key,
     });

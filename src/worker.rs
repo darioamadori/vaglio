@@ -27,6 +27,9 @@ const EVERY: Duration = Duration::from_secs(3);
 /// Claude writes a file in several events: wait for the burst to end before reading.
 const SETTLE: Duration = Duration::from_millis(200);
 const PR_EVERY: Duration = Duration::from_secs(60);
+/// How often a pane reads the answers every vaglio shares (`cache`). How often they are asked
+/// for is up to `pr::status` and `jira::status`.
+const ANSWERS_EVERY: Duration = Duration::from_secs(15);
 /// A review whose branch was not found yet: the chat may be about to fetch it or check it out.
 const REVIEW_RETRY: Duration = Duration::from_secs(20);
 
@@ -127,7 +130,8 @@ fn run(source: Source, out: Sender<Snapshot>, poke: Sender<Poke>, pokes: Receive
     let mut resolved = None;
     let mut refresh = false;
     loop {
-        let (targets, current, in_review) = targets(&source, &mut resolved, std::mem::take(&mut refresh));
+        let force = std::mem::take(&mut refresh);
+        let (targets, current, in_review) = targets(&source, &mut resolved, force);
         let roots: Vec<PathBuf> =
             targets.iter().filter_map(|t| if let Target::Live(p) = t { Some(p.clone()) } else { None }).collect();
         if let Some(w) = watcher.as_mut() {
@@ -168,36 +172,38 @@ fn run(source: Source, out: Sender<Snapshot>, poke: Sender<Poke>, pokes: Receive
             return;
         }
 
-        let mut looked_up = false;
+        // `None` from a lookup: another vaglio is asking right now, and its answer is read next round.
+        let mut changed = false;
         if let Some((at, t)) = ticket.as_mut() {
-            if t.status.is_none() || at.elapsed() > PR_EVERY {
-                t.status = Some(jira::lookup(&t.key));
-                t.url = jira::browse_url(&t.key);
-                *at = Instant::now();
-                looked_up = true;
+            if force || t.status.is_none() || at.elapsed() > ANSWERS_EVERY {
+                if let Some(status) = jira::status(&t.key, force) {
+                    changed |= t.status.as_ref() != Some(&status);
+                    t.status = Some(status);
+                    *at = Instant::now();
+                }
+                if t.url.is_none() {
+                    t.url = jira::browse_url(&t.key);
+                    changed |= t.url.is_some();
+                }
             }
         }
         for group in groups.iter_mut() {
             let Ok(tree) = &group.tree else { continue };
             let key = (group.root.clone(), tree.branch.clone());
-            if prs.get(&key).is_some_and(|(at, _)| at.elapsed() < PR_EVERY) {
+            if !force && prs.get(&key).is_some_and(|(at, _)| at.elapsed() < ANSWERS_EVERY) {
                 continue;
             }
-            let status = pr::lookup(&group.root, &tree.branch);
+            let Some(status) = pr::status(&group.root, &tree.branch, force) else { continue };
+            changed |= group.pr.as_ref() != Some(&status);
             prs.insert(key, (Instant::now(), status.clone()));
             group.pr = Some(status);
-            looked_up = true;
         }
-        if looked_up && out.send(snapshot(groups, docs, &ticket)).is_err() {
+        if changed && out.send(snapshot(groups, docs, &ticket)).is_err() {
             return;
         }
 
         let mut on_poke = |poke: Poke| {
             if matches!(poke, Poke::All) {
-                prs.clear();
-                if let Some(t) = ticket.as_mut() {
-                    t.1.status = None;
-                }
                 refresh = true;
             }
         };

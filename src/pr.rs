@@ -7,10 +7,16 @@
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 const KEYCHAIN_SERVICE: &str = "vaglio-bitbucket";
+/// The name the panes share the 429 pause under (`cache::pause`).
+const BITBUCKET: &str = "bitbucket";
+/// Bitbucket counts requests over a rolling hour: after a 429 every vaglio waits this long.
+const PAUSE_AFTER_429: Duration = Duration::from_secs(600);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Host {
@@ -18,7 +24,7 @@ pub enum Host {
     GitHub { owner: String, repo: String },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Pr {
     pub id: u64,
     pub title: String,
@@ -28,7 +34,7 @@ pub struct Pr {
     pub url: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PrStatus {
     /// No `origin`, or one on a host vaglio does not know.
     NoHost,
@@ -66,14 +72,68 @@ fn parse_remote(url: &str) -> Option<Host> {
     Some(if rest.0 == "bb" { Host::Bitbucket { workspace: owner, repo } } else { Host::GitHub { owner, repo } })
 }
 
+fn on_base(branch: &str) -> bool {
+    ["main", "master", "develop"].contains(&branch)
+}
+
+/// Asks the host now. The panes go through `status`, which shares the answer.
 pub fn lookup(root: &Path, branch: &str) -> PrStatus {
-    if ["main", "master", "develop"].contains(&branch) {
+    if on_base(branch) {
         return PrStatus::OnBase;
     }
     match host(root) {
         None => PrStatus::NoHost,
-        Some(Host::Bitbucket { workspace, repo }) => bitbucket(&workspace, &repo, branch),
-        Some(Host::GitHub { owner, repo }) => github(root, &owner, &repo, branch),
+        Some(host) => ask(root, &host, branch),
+    }
+}
+
+fn ask(root: &Path, host: &Host, branch: &str) -> PrStatus {
+    match host {
+        Host::Bitbucket { workspace, repo } => bitbucket(workspace, repo, branch),
+        Host::GitHub { owner, repo } => github(root, owner, repo, branch),
+    }
+}
+
+/// What the panes show: `lookup`'s answer as the last vaglio to ask got it (`cache`), asked for
+/// again once `fresh_for` says it no longer holds, or on `force`. `None` while another vaglio is
+/// asking and no answer is stored yet. During a 429 pause the last answer stands; a branch with
+/// none says when Bitbucket will be asked again.
+pub fn status(root: &Path, branch: &str, force: bool) -> Option<PrStatus> {
+    if on_base(branch) {
+        return Some(PrStatus::OnBase);
+    }
+    let Some(host) = host(root) else { return Some(PrStatus::NoHost) };
+    let on_bitbucket = matches!(host, Host::Bitbucket { .. });
+    let pause = || if on_bitbucket { crate::cache::paused(BITBUCKET) } else { None };
+    crate::cache::shared(&cache_key(&host, branch), force, fresh_for, |stale| {
+        let answer = pause().is_none().then(|| ask(root, &host, branch));
+        // Paused, or this very call got the 429: the branch keeps what it had.
+        match pause() {
+            None => answer,
+            Some(_) if stale.is_some() => None,
+            Some(left) => {
+                let wait = left.as_secs().div_ceil(60);
+                Some(PrStatus::Error(format!("Bitbucket 429: troppe richieste, riprovo fra {wait} min")))
+            }
+        }
+    })
+}
+
+/// How long an answer holds. A merged or declined pull request is as good as final; an open one
+/// changes when it is reviewed or merged, a missing one when a chat opens it (and `create_draft`
+/// drops the answer then).
+fn fresh_for(status: &PrStatus) -> Duration {
+    match status {
+        PrStatus::Found(pr) if pr.state != "OPEN" => Duration::from_secs(30 * 60),
+        PrStatus::Found(_) | PrStatus::Missing { .. } => Duration::from_secs(120),
+        _ => Duration::from_secs(60),
+    }
+}
+
+fn cache_key(host: &Host, branch: &str) -> String {
+    match host {
+        Host::Bitbucket { workspace, repo } => format!("bitbucket/{workspace}/{repo}/{branch}"),
+        Host::GitHub { owner, repo } => format!("github/{owner}/{repo}/{branch}"),
     }
 }
 
@@ -110,7 +170,7 @@ pub fn keychain(service: &str) -> Option<KeychainItem> {
     })
 }
 
-fn percent_encode(s: &str) -> String {
+pub fn percent_encode(s: &str) -> String {
     s.bytes()
         .map(|b| match b {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
@@ -161,6 +221,10 @@ fn bitbucket_get(url: &str) -> Result<Value, PrStatus> {
     let (code, json) = curl_get(url, &user, &token).map_err(|e| PrStatus::Error(format!("Bitbucket: {e}")))?;
     match code.as_str() {
         "200" => Ok(json),
+        "429" => {
+            crate::cache::pause(BITBUCKET, PAUSE_AFTER_429);
+            Err(PrStatus::Error(bitbucket_error("429", &json)))
+        }
         other => Err(PrStatus::Error(bitbucket_error(other, &json))),
     }
 }
@@ -180,6 +244,7 @@ fn bitbucket_error(code: &str, json: &Value) -> String {
             };
             format!("Bitbucket 403: {msg}")
         }
+        "429" => "Bitbucket 429: troppe richieste".into(),
         other => format!("Bitbucket {other}: {}", json["error"]["message"].as_str().unwrap_or("errore")),
     }
 }
@@ -202,7 +267,7 @@ pub fn create_draft(root: &Path, branch: &str, title: Option<&str>, description:
         .ok()
         .and_then(|o| String::from_utf8_lossy(&o.stdout).lines().map(str::trim).find(|l| !l.is_empty()).map(str::to_string)))
         .unwrap_or_else(|| branch.to_string());
-    match host {
+    let made = match &host {
         Host::Bitbucket { workspace, repo } => {
             let Some((user, token)) = bitbucket_credentials() else { return Err("PR: manca il token Bitbucket (vedi README)".into()) };
             let url = format!("https://api.bitbucket.org/2.0/repositories/{workspace}/{repo}/pullrequests");
@@ -231,7 +296,12 @@ pub fn create_draft(root: &Path, branch: &str, title: Option<&str>, description:
             }
             Ok(String::from_utf8_lossy(&out.stdout).trim().lines().last().unwrap_or("").to_string())
         }
+    };
+    // Every pane holds "nessuna PR" for this branch: the next look asks again.
+    if made.is_ok() {
+        crate::cache::forget(&cache_key(&host, branch));
     }
+    made
 }
 
 fn bitbucket(workspace: &str, repo: &str, branch: &str) -> PrStatus {
