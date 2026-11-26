@@ -15,6 +15,7 @@ mod pr;
 mod review;
 mod slack;
 mod source;
+mod theme;
 mod ui;
 mod worker;
 
@@ -78,10 +79,12 @@ fn main() -> anyhow::Result<()> {
         println!("{msg}");
         std::process::exit(if ok { 0 } else { 1 });
     }
+    theme::set(theme::detect());
     if args.first().is_some_and(|a| a == "--snapshot") {
         return snapshot(&args[1..]);
     }
     let source = Source::from_env(args);
+    theme::watch();
 
     let (snap_tx, snap_rx) = mpsc::channel();
     let (poke_tx, poke_rx) = mpsc::channel();
@@ -92,7 +95,13 @@ fn main() -> anyhow::Result<()> {
     let _ = execute!(std::io::stdout(), EnableMouseCapture);
     let mut app = App::new();
     let result = (|| -> anyhow::Result<()> {
+        let mut mode = theme::mode();
         loop {
+            // The app or macOS switched between light and dark: the open diff is coloured again.
+            if theme::mode() != mode {
+                mode = theme::mode();
+                app.repaint_view();
+            }
             while let Ok(snap) = snap_rx.try_recv() {
                 app.apply(snap);
             }
@@ -130,7 +139,7 @@ fn handle(app: &mut App, key: KeyEvent, height: u16, poke: &mpsc::Sender<worker:
     if ctrl && key.code == KeyCode::Char('c') {
         return false;
     }
-    let page = height.saturating_sub(2).max(1) as isize;
+    let page = height.saturating_sub(3).max(1) as isize;
     match key.code {
         KeyCode::Char('p') => {
             app.open_pr();
@@ -269,6 +278,8 @@ fn snapshot(args: &[String]) -> anyhow::Result<()> {
             let cell = &buf[(x, y)];
             line += &ansi(cell.fg, false);
             line += &ansi(cell.bg, true);
+            line += if cell.modifier.contains(ratatui::style::Modifier::BOLD) { "\x1b[1m" } else { "\x1b[22m" };
+            line += if cell.modifier.contains(ratatui::style::Modifier::UNDERLINED) { "\x1b[4m" } else { "\x1b[24m" };
             line += cell.symbol();
         }
         println!("{line}\x1b[0m");

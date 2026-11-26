@@ -10,23 +10,25 @@ exact words that changed.
 
 ```
  PROJ-42 checkout rework                                           9 file
- ● api  feature/PROJ-42-checkout-rework                               +412 −35
-   #128 DRAFT  PROJ-42: rework checkout discounts
- › M src/checkout/cart.py                                               +48 −9
-   A src/checkout/discounts.py                                            +120
-   M src/checkout/payment.py                                           +61 −22
-   A tests/checkout/test_discounts.py                                     +140
-   web  feature/PROJ-42-checkout-ui                                     +44 −8
-   nessuna PR · p per crearla
-   M app/routes/checkout.tsx                                            +30 −6
-   M app/components/CartSummary.tsx                                     +14 −2
+──────────────────────────────────────────────────────────────────────────
+ ● api  feature/PROJ-42-checkout-rework                           +412 −35
+     Draft   #128  PROJ-42: rework checkout discounts
+ ›   M src/checkout/cart.py                                         +48 −9
+     A src/checkout/discounts.py                                      +120
+     M src/checkout/payment.py                                     +61 −22
+     A tests/checkout/test_discounts.py                               +140
+   web  feature/PROJ-42-checkout-ui                                 +44 −8
+     Nessuna PR   p per crearla
+     M app/routes/checkout.tsx                                      +30 −6
+     M app/components/CartSummary.tsx                               +14 −2
  j/k muovi · ⏎ apri · p PR · y copia path · r aggiorna · q esci
 ```
 
 Press <kbd>Enter</kbd> and the list gives way to the diff, full pane:
 
 ```
- M src/checkout/cart.py                                             +48 −9  1/4
+ M src/checkout/cart.py                                            +48 −9   1/4
+──────────────────────────────────────────────────────────────────────────
   3   3 │ import logging
   4     │ from datetime import datetime, timezone               ← red
       4 │ import random                                          ← green
@@ -347,14 +349,19 @@ hunks with three lines of context.
   your ignore rules and your git config behave as usual. External diff drivers and textconv
   are switched off, so the output is always a plain unified diff.
 - **[syntect](https://github.com/trishume/syntect)** with the extra syntaxes from
-  [two-face](https://github.com/CosmicHorrorDev/two-face) colours the code, with the Monokai
-  Extended theme, the same stack [delta](https://github.com/dandavison/delta) uses. Each hunk
+  [two-face](https://github.com/CosmicHorrorDev/two-face) colours the code, the same stack
+  [delta](https://github.com/dandavison/delta) uses, with the GitHub theme on a light terminal
+  and One Half Dark on a dark one. Each hunk
   is highlighted as two streams, the old file and the new one, so a deleted line never
   confuses the parser state of the lines around it.
 - **[similar](https://github.com/mitsuhiko/similar)** finds the changed words. A deleted line is
   paired with the added line that resembles it most, not simply the next one, and a pair that
   shares too little stays plain red and green instead of turning into a wall of emphasis.
-- **[ratatui](https://ratatui.rs)** draws it, with delta's dark-mode background colours.
+- **[ratatui](https://ratatui.rs)** draws it, in the colours of the Claude desktop app, light
+  or dark. In the app's Terminal panel vaglio follows the app's theme (and macOS when that is
+  "system"), switching while it runs; anywhere else it is dark. `VAGLIO_THEME=light|dark`
+  forces one. Every text colour clears a 4.5:1 contrast on its background, the minimum the
+  app's Terminal enforces by shifting any colour below it.
 
 ## Development
 
@@ -379,6 +386,7 @@ vaglio --snapshot 90x24 $'\nfn' ~/some/worktree | less -R   # hunks only, second
 | `src/config.rs` | where the worktrees, the main checkouts and the state files live |
 | `src/git.rs` | changed files and per-file diffs |
 | `src/diff.rs` | parses a unified diff into rows: line numbers, syntax colours, changed words |
+| `src/theme.rs` | the light and dark palettes, and which one the terminal shows |
 | `src/pr.rs` | the pull request of a branch, on Bitbucket or GitHub |
 | `src/cache.rs` | the Bitbucket, GitHub and Jira answers every vaglio on the machine shares |
 | `src/announce.rs` | the message for the team: drafted from the open pull requests, edited in a popup |

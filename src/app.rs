@@ -342,6 +342,19 @@ impl App {
         self.flash = Some((msg, std::time::Instant::now()));
     }
 
+    /// Builds the open diff again where it stands, for its colours after a theme switch.
+    pub fn repaint_view(&mut self) {
+        let Some(view) = self.view.take() else { return };
+        let tree = self.groups.iter().filter_map(|g| g.tree.as_ref().ok()).find(|t| t.root == view.root).cloned();
+        let Some(tree) = tree else {
+            self.view = Some(view);
+            return;
+        };
+        let mut fresh = DiffView::open(&tree, &view.file, view.full, view.wrap);
+        fresh.scroll = view.scroll;
+        self.view = Some(fresh);
+    }
+
     /// Switches the open diff between the whole file and the hunks alone.
     pub fn toggle_full(&mut self) {
         let Some(view) = self.view.take() else { return };

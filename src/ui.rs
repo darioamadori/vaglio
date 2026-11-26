@@ -1,52 +1,58 @@
-//! Drawing. Colours follow delta's dark defaults so the diff reads the way it does there.
+//! Drawing, in the look of the Claude desktop app: text on the panel's own background, a quiet
+//! hierarchy of greys, Claude's clay for what is current and for the one button, pills for states.
+//! Colours come from `theme`, light or dark like the app.
 
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Clear, Paragraph};
+use ratatui::widgets::{Block, BorderType, Clear, Paragraph};
 use unicode_width::UnicodeWidthStr;
 
 use crate::app::{App, DiffView, Item};
-use crate::docs::{self, Kind as DocKind};
 use crate::diff::Kind;
+use crate::docs::{self, Kind as DocKind};
 use crate::git::Status;
 use crate::jira::TicketStatus;
 use crate::pr::PrStatus;
+use crate::theme::p;
 
-const MINUS_BG: Color = Color::Rgb(0x3f, 0x00, 0x01);
-const MINUS_EMPH: Color = Color::Rgb(0x90, 0x10, 0x11);
-const PLUS_BG: Color = Color::Rgb(0x00, 0x28, 0x00);
-const PLUS_EMPH: Color = Color::Rgb(0x00, 0x60, 0x00);
-const SELECTED_BG: Color = Color::Rgb(0x2e, 0x34, 0x40);
-const DIM: Color = Color::Rgb(0x6c, 0x70, 0x86);
-const TEXT: Color = Color::Rgb(0xd8, 0xd8, 0xd8);
-const GREEN: Color = Color::Rgb(0x7f, 0xd9, 0x62);
-const RED: Color = Color::Rgb(0xf0, 0x71, 0x78);
-const YELLOW: Color = Color::Rgb(0xe6, 0xc0, 0x7b);
-const BLUE: Color = Color::Rgb(0x73, 0xb8, 0xff);
-const MAGENTA: Color = Color::Rgb(0xc6, 0x99, 0xe3);
+fn fg(c: Color) -> Style {
+    Style::new().fg(c)
+}
+
+fn bold(c: Color) -> Style {
+    Style::new().fg(c).add_modifier(Modifier::BOLD)
+}
+
+/// A state on a tinted background: ` Draft `, ` In Progress `.
+fn pill(text: &str, color: Color, bg: Color) -> Span<'static> {
+    Span::styled(format!(" {text} "), Style::new().fg(color).bg(bg))
+}
 
 pub fn draw(f: &mut Frame, app: &mut App) {
     let area = f.area();
-    if area.height < 3 {
+    if area.height < 4 {
         return;
     }
     if app.flash.as_ref().is_some_and(|(_, at)| at.elapsed().as_secs() >= 4) {
         app.flash = None;
     }
-    let flash = app.flash.as_ref().map(|(msg, _)| Line::from(Span::styled(format!(" {msg}"), Style::new().fg(YELLOW))));
-    let body = Rect { y: area.y + 1, height: area.height - 2, ..area };
+    let flash = app.flash.as_ref().map(|(msg, _)| Line::from(Span::styled(format!(" {msg}"), fg(p().accent))));
+    // The title, a rule under it like the app's pane headers, the body, the footer.
+    let title = Rect { height: 1, ..area };
+    f.render_widget(Paragraph::new(rule(area.width)), Rect { y: area.y + 1, height: 1, ..area });
+    let body = Rect { y: area.y + 2, height: area.height - 3, ..area };
     let footer = Rect { y: area.bottom() - 1, height: 1, ..area };
     if app.docs_view.is_some() {
-        f.render_widget(Paragraph::new(docs_title(app, area.width)), Rect { height: 1, ..area });
+        f.render_widget(Paragraph::new(docs_title(app, area.width)), title);
         draw_docs(f, app, body);
         let hints = keys(&[("j/k", "muovi"), ("⏎", "apri"), ("y", "copia link"), ("esc", "lista")]);
         draw_footer(f, app, flash.unwrap_or(hints), footer);
     } else if let Some(view) = app.view.as_mut() {
         view.layout(body.width, body.height);
         let view = app.view.as_ref().unwrap();
-        f.render_widget(Paragraph::new(diff_title(view, &review_badge(app), area.width)), Rect { height: 1, ..area });
+        f.render_widget(Paragraph::new(diff_title(view, &review_badge(app), area.width)), title);
         draw_diff(f, view, body);
         let hints = keys(&[
             ("j/k", "scorri"),
@@ -60,7 +66,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         ]);
         draw_footer(f, app, flash.unwrap_or(hints), footer);
     } else {
-        f.render_widget(Paragraph::new(list_title(app, area.width)), Rect { height: 1, ..area });
+        f.render_widget(Paragraph::new(list_title(app, area.width)), title);
         // The documents row sits at the foot of the pane, whatever the list's length.
         app.docs_row_area = None;
         let list = if app.docs.is_some() && body.height > 2 {
@@ -86,6 +92,10 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     }
 }
 
+fn rule(w: u16) -> Line<'static> {
+    Line::from(Span::styled("─".repeat(w as usize), fg(p().rule)))
+}
+
 const ANNOUNCE_BUTTON: &str = " PR → team ";
 
 /// The footer: hints or the last message on the left, the button for the team's message on the right.
@@ -96,7 +106,7 @@ fn draw_footer(f: &mut Frame, app: &mut App, left: Line<'static>, area: Rect) {
         f.render_widget(Paragraph::new(left), area);
         return;
     }
-    let button = Span::styled(ANNOUNCE_BUTTON, Style::new().fg(Color::Rgb(0, 0, 0)).bg(BLUE).add_modifier(Modifier::BOLD));
+    let button = Span::styled(ANNOUNCE_BUTTON, Style::new().fg(p().on_button).bg(p().button).add_modifier(Modifier::BOLD));
     f.render_widget(Paragraph::new(split_line(left.spans, vec![button], area.width, None)), area);
     app.announce_button = Some(Rect { x: area.right() - w, width: w, ..area });
 }
@@ -105,14 +115,16 @@ fn draw_footer(f: &mut Frame, app: &mut App, left: Line<'static>, area: Rect) {
 /// is happening and the buttons.
 fn draw_announce(f: &mut Frame, app: &mut App, popup: Rect) {
     let Some(a) = app.announce.as_mut() else { return };
+    let c = p();
     let hints = if a.can_send {
         keys(&[("esc", "chiudi"), ("^s", "invia"), ("^y", "copia")])
     } else {
         keys(&[("esc", "chiudi"), ("^s", "copia")])
     };
     let block = Block::bordered()
-        .border_style(Style::new().fg(BLUE))
-        .title(Span::styled(format!(" messaggio per {} ", a.channel), Style::new().fg(TEXT).add_modifier(Modifier::BOLD)))
+        .border_type(BorderType::Rounded)
+        .border_style(fg(c.border))
+        .title(Span::styled(format!(" Messaggio per {} ", a.channel), bold(c.text)))
         .title_bottom(hints);
     let inner = block.inner(popup);
     f.render_widget(Clear, popup);
@@ -128,7 +140,7 @@ fn draw_announce(f: &mut Frame, app: &mut App, popup: Rect) {
         .iter()
         .skip(a.editor.scroll)
         .take(text_area.height as usize)
-        .map(|&r| Line::from(Span::styled(a.editor.row_text(r), Style::new().fg(TEXT))))
+        .map(|&r| Line::from(Span::styled(a.editor.row_text(r), fg(c.text))))
         .collect();
     f.render_widget(Paragraph::new(lines), text_area);
     if a.sending.is_none() {
@@ -141,20 +153,20 @@ fn draw_announce(f: &mut Frame, app: &mut App, popup: Rect) {
     // The bottom line: what is going on on the left, the two buttons on the right.
     let bottom = Rect { y: inner.bottom() - 1, height: 1, ..inner };
     let status = match (&a.sending, &a.error) {
-        (Some(_), _) => Span::styled(format!(" invio su {}…", a.channel), Style::new().fg(YELLOW)),
-        (None, Some(e)) => Span::styled(format!(" {e}"), Style::new().fg(RED)),
-        (None, None) if !a.can_send => Span::styled(" Slack non configurato", Style::new().fg(DIM)),
+        (Some(_), _) => Span::styled(format!(" invio su {}…", a.channel), fg(c.muted)),
+        (None, Some(e)) => Span::styled(format!(" {e}"), fg(c.red)),
+        (None, None) if !a.can_send => Span::styled(" Slack non configurato", fg(c.muted)),
         (None, None) => Span::raw(""),
     };
     let close = " Chiudi ";
     let send = if a.can_send { format!(" Invia su {} ", a.channel) } else { " Copia testo ".to_string() };
-    let send_style = match (a.can_send, a.sending.is_some()) {
-        (_, true) => Style::new().fg(DIM).bg(SELECTED_BG),
-        (true, false) => Style::new().fg(Color::Rgb(0, 0, 0)).bg(GREEN).add_modifier(Modifier::BOLD),
-        (false, false) => Style::new().fg(Color::Rgb(0, 0, 0)).bg(BLUE).add_modifier(Modifier::BOLD),
+    let send_style = if a.sending.is_some() {
+        Style::new().fg(c.muted).bg(c.selected)
+    } else {
+        Style::new().fg(c.on_button).bg(c.button).add_modifier(Modifier::BOLD)
     };
     let buttons = vec![
-        Span::styled(close, Style::new().fg(TEXT).bg(SELECTED_BG)),
+        Span::styled(close, Style::new().fg(c.text).bg(c.selected)),
         Span::raw("  "),
         Span::styled(send.clone(), send_style),
         Span::raw(" "),
@@ -167,30 +179,32 @@ fn draw_announce(f: &mut Frame, app: &mut App, popup: Rect) {
 }
 
 fn keys(pairs: &[(&str, &str)]) -> Line<'static> {
-    let mut spans = Vec::new();
+    let c = p();
+    let mut spans = vec![Span::raw(" ")];
     for (i, (k, what)) in pairs.iter().enumerate() {
         if i > 0 {
-            spans.push(Span::styled(" · ", Style::new().fg(DIM)));
+            spans.push(Span::styled(" · ", fg(c.muted)));
         }
-        spans.push(Span::styled(k.to_string(), Style::new().fg(BLUE)));
-        spans.push(Span::styled(format!(" {what}"), Style::new().fg(DIM)));
+        spans.push(Span::styled(k.to_string(), bold(c.text2)));
+        spans.push(Span::styled(format!(" {what}"), fg(c.muted)));
     }
     Line::from(spans)
 }
 
 fn counts(added: Option<u32>, deleted: Option<u32>) -> Vec<Span<'static>> {
+    let c = p();
     match (added, deleted) {
-        (None, _) | (_, None) => vec![Span::styled("bin", Style::new().fg(DIM))],
+        (None, _) | (_, None) => vec![Span::styled("bin", fg(c.muted))],
         (Some(a), Some(d)) => {
             let mut s = Vec::new();
             if a > 0 {
-                s.push(Span::styled(format!("+{a}"), Style::new().fg(GREEN)));
+                s.push(Span::styled(format!("+{a}"), fg(c.green)));
             }
             if d > 0 {
                 if a > 0 {
                     s.push(Span::raw(" "));
                 }
-                s.push(Span::styled(format!("−{d}"), Style::new().fg(RED)));
+                s.push(Span::styled(format!("−{d}"), fg(c.red)));
             }
             s
         }
@@ -243,23 +257,25 @@ fn review_badge(app: &App) -> Vec<Span<'static>> {
     if !app.review {
         return Vec::new();
     }
-    vec![Span::raw(" "), Span::styled(" REVIEW ", Style::new().fg(Color::Rgb(0, 0, 0)).bg(YELLOW).add_modifier(Modifier::BOLD))]
+    let badge = pill("Review", p().yellow, p().yellow_bg);
+    vec![Span::raw(" "), Span::styled(badge.content, badge.style.add_modifier(Modifier::BOLD))]
 }
 
 fn list_title(app: &App, w: u16) -> Line<'static> {
+    let c = p();
     let name = app.label.clone().unwrap_or_else(|| "vaglio".into());
     let n = app.file_count();
-    let right = vec![Span::styled(format!("{n} file "), Style::new().fg(DIM))];
+    let right = vec![Span::styled(format!("{n} file "), fg(c.muted))];
     let mut left = review_badge(app);
-    let bold = Style::new().fg(TEXT).add_modifier(Modifier::BOLD);
+    let title = bold(c.text);
     // The ticket key is underlined: a click on the title opens it.
     match app.ticket.as_ref().and_then(|t| Some((name.find(t.key.as_str())?, t.key.len()))) {
         Some((at, len)) => {
-            left.push(Span::styled(format!(" {}", &name[..at]), bold));
-            left.push(Span::styled(name[at..at + len].to_string(), bold.add_modifier(Modifier::UNDERLINED)));
-            left.push(Span::styled(name[at + len..].to_string(), bold));
+            left.push(Span::styled(format!(" {}", &name[..at]), title));
+            left.push(Span::styled(name[at..at + len].to_string(), title.add_modifier(Modifier::UNDERLINED)));
+            left.push(Span::styled(name[at + len..].to_string(), title));
         }
-        None => left.push(Span::styled(format!(" {name}"), bold)),
+        None => left.push(Span::styled(format!(" {name}"), title)),
     }
     if let Some(ticket) = &app.ticket {
         left.push(Span::raw("  "));
@@ -268,20 +284,18 @@ fn list_title(app: &App, w: u16) -> Line<'static> {
     split_line(left, right, w, None)
 }
 
-/// The ticket's status next to the name: grey to do, blue in progress, green done.
+/// The ticket's status next to the name: neutral to do, blue in progress, green done.
 fn ticket_badge(status: Option<&TicketStatus>) -> Span<'static> {
+    let c = p();
     match status {
-        None => Span::styled("…", Style::new().fg(DIM)),
-        Some(TicketStatus::NoCredentials) => Span::styled("jira: nessun token", Style::new().fg(DIM)),
-        Some(TicketStatus::Error(_)) => Span::styled("jira ?", Style::new().fg(RED)),
-        Some(TicketStatus::Found { name, category }) => {
-            let color = match category.as_str() {
-                "done" => GREEN,
-                "indeterminate" => BLUE,
-                _ => DIM,
-            };
-            Span::styled(name.to_uppercase(), Style::new().fg(color).add_modifier(Modifier::BOLD))
-        }
+        None => Span::styled("…", fg(c.muted)),
+        Some(TicketStatus::NoCredentials) => Span::styled("jira: nessun token", fg(c.muted)),
+        Some(TicketStatus::Error(_)) => Span::styled("jira ?", fg(c.red)),
+        Some(TicketStatus::Found { name, category }) => match category.as_str() {
+            "done" => pill(name, c.green, c.green_bg),
+            "indeterminate" => pill(name, c.blue, c.blue_bg),
+            _ => pill(name, c.text2, c.selected),
+        },
     }
 }
 
@@ -304,20 +318,21 @@ fn path_spans(path: &str, room: usize) -> Vec<Span<'static>> {
         }
         dir = format!("…{tail}");
     }
-    vec![Span::styled(dir, Style::new().fg(DIM)), Span::styled(name.to_string(), Style::new().fg(TEXT))]
+    vec![Span::styled(dir, fg(p().muted)), Span::styled(name.to_string(), fg(p().text))]
 }
 
 fn draw_list(f: &mut Frame, app: &mut App, area: Rect) {
+    let c = p();
     if !app.loaded {
-        f.render_widget(Paragraph::new(Span::styled(" leggo i worktree…", Style::new().fg(DIM))), area);
+        f.render_widget(Paragraph::new(Span::styled(" leggo i worktree…", fg(c.muted))), area);
         return;
     }
     if app.groups.is_empty() {
         let msg = vec![
-            Line::from(Span::styled(" nessun worktree in questo workspace", Style::new().fg(DIM))),
+            Line::from(Span::styled(" Nessun worktree in questo workspace", fg(c.text2))),
             Line::from(Span::styled(
                 format!(" compare appena Claude scrive in {}", crate::config::tilde(&crate::config::get().worktrees)),
-                Style::new().fg(DIM),
+                fg(c.muted),
             )),
         ];
         f.render_widget(Paragraph::new(msg), area);
@@ -350,81 +365,85 @@ fn draw_list(f: &mut Frame, app: &mut App, area: Rect) {
 }
 
 fn list_line(app: &App, item: Item, selected: bool, w: u16) -> Line<'static> {
+    let c = p();
     match item {
         Item::Header(g) => {
             let group = &app.groups[g];
             match &group.tree {
                 Ok(t) => {
                     let (a, d) = t.totals();
+                    // The worktree a chat wrote in last: Claude's clay, like the app's active chat.
                     let own = app.current.as_ref() == Some(&t.root);
                     let mut left = vec![
-                        Span::styled(if own { " ● " } else { "   " }, Style::new().fg(GREEN)),
-                        Span::styled(t.repo.clone(), Style::new().fg(BLUE).add_modifier(Modifier::BOLD)),
-                        Span::styled(format!("  {}", t.branch), Style::new().fg(MAGENTA).add_modifier(Modifier::BOLD)),
+                        Span::styled(if own { " ● " } else { "   " }, fg(c.accent)),
+                        Span::styled(t.repo.clone(), bold(c.text)),
+                        Span::styled(format!("  {}", t.branch), fg(c.muted)),
                     ];
                     if !t.base.ends_with("main") {
-                        left.push(Span::styled(format!("  vs {}", t.base), Style::new().fg(DIM)));
+                        left.push(Span::styled(format!(" → {}", t.base.trim_start_matches("origin/")), fg(c.muted)));
                     }
                     let mut right = if t.files.is_empty() { Vec::new() } else { counts(Some(a), Some(d)) };
                     right.push(Span::raw(" "));
                     split_line(left, right, w, None)
                 }
-                Err(_) => Line::from(Span::styled(
-                    format!(" {}", group.root.display()),
-                    Style::new().fg(BLUE).add_modifier(Modifier::BOLD),
-                )),
+                Err(_) => Line::from(Span::styled(format!("   {}", group.root.display()), bold(c.text))),
             }
         }
         Item::Pr(g) => pr_line(app.groups[g].pr.as_ref(), w),
         Item::Empty(g) => match &app.groups[g].tree {
-            Ok(_) => Line::from(Span::styled("    nessuna modifica rispetto alla base", Style::new().fg(DIM))),
-            Err(e) => Line::from(Span::styled(format!("    {e}"), Style::new().fg(RED))),
+            Ok(_) => Line::from(Span::styled("     nessuna modifica rispetto alla base", fg(c.muted))),
+            Err(e) => Line::from(Span::styled(format!("     {e}"), fg(c.red))),
         },
         Item::File(..) => {
             let Some((_, file)) = app.file(item) else { return Line::default() };
             let color = match file.status {
-                Status::Added | Status::Untracked => GREEN,
-                Status::Deleted => RED,
-                Status::Renamed => BLUE,
-                Status::Modified => YELLOW,
+                Status::Added | Status::Untracked => c.green,
+                Status::Deleted => c.red,
+                Status::Renamed => c.blue,
+                Status::Modified => c.yellow,
             };
             let mut right = counts(file.added, file.deleted);
             right.push(Span::raw(" "));
-            let room = (w as usize).saturating_sub(width(&right) + 6);
+            let room = (w as usize).saturating_sub(width(&right) + 8);
             let mut left = vec![
-                Span::styled(if selected { " ›" } else { "  " }, Style::new().fg(BLUE)),
-                Span::styled(format!(" {} ", file.status.letter()), Style::new().fg(color)),
+                Span::styled(if selected { " ›   " } else { "     " }, bold(c.accent)),
+                Span::styled(format!("{} ", file.status.letter()), bold(color)),
             ];
             left.extend(path_spans(&file.path, room));
-            split_line(left, right, w, selected.then_some(SELECTED_BG))
+            split_line(left, right, w, selected.then_some(c.selected))
         }
     }
 }
 
 fn pr_line(status: Option<&PrStatus>, w: u16) -> Line<'static> {
-    let dim = |t: &str| Line::from(Span::styled(format!("   {t}"), Style::new().fg(DIM)));
+    let c = p();
+    let dim = |t: &str| Line::from(Span::styled(format!("     {t}"), fg(c.muted)));
     match status {
         None => dim("PR …"),
         Some(PrStatus::NoHost) => dim("PR: origin non è su Bitbucket né su GitHub"),
         Some(PrStatus::OnBase) => dim("branch di integrazione: niente PR"),
         Some(PrStatus::NoCredentials) => dim("PR: nessun token Bitbucket (vedi README)"),
-        Some(PrStatus::Error(e)) => Line::from(Span::styled(format!("   {e}"), Style::new().fg(RED))),
+        Some(PrStatus::Error(e)) => Line::from(Span::styled(format!("     {e}"), fg(c.red))),
         Some(PrStatus::Missing { .. }) => Line::from(vec![
-            Span::styled("   nessuna PR", Style::new().fg(RED).add_modifier(Modifier::BOLD)),
-            Span::styled(" · p per crearla", Style::new().fg(DIM)),
+            Span::raw("     "),
+            pill("Nessuna PR", c.text2, c.selected),
+            Span::styled("  ", fg(c.muted)),
+            Span::styled("p", bold(c.text2)),
+            Span::styled(" per crearla", fg(c.muted)),
         ]),
         Some(PrStatus::Found(pr)) => {
-            let (badge, color) = match (pr.draft, pr.state.as_str()) {
-                (true, "OPEN") => ("DRAFT", YELLOW),
-                (_, "OPEN") => ("OPEN", GREEN),
-                (_, "MERGED") => ("MERGED", MAGENTA),
-                (_, other) => (if other == "CLOSED" { "CLOSED" } else { "DECLINED" }, RED),
+            let (badge, color, bg) = match (pr.draft, pr.state.as_str()) {
+                (true, "OPEN") => ("Draft", c.text2, c.selected),
+                (_, "OPEN") => ("Open", c.green, c.green_bg),
+                (_, "MERGED") => ("Merged", c.purple, c.purple_bg),
+                (_, other) => (if other == "CLOSED" { "Closed" } else { "Declined" }, c.red, c.red_bg),
             };
             split_line(
                 vec![
-                    Span::styled(format!("   #{} ", pr.id), Style::new().fg(TEXT).add_modifier(Modifier::BOLD)),
-                    Span::styled(badge, Style::new().fg(color).add_modifier(Modifier::BOLD)),
-                    Span::styled(format!("  {}", pr.title), Style::new().fg(TEXT)),
+                    Span::raw("     "),
+                    pill(badge, color, bg),
+                    Span::styled(format!("  #{}", pr.id), fg(c.muted)),
+                    Span::styled(format!("  {}", pr.title), fg(c.text2)),
                 ],
                 Vec::new(),
                 w,
@@ -435,36 +454,38 @@ fn pr_line(status: Option<&PrStatus>, w: u16) -> Line<'static> {
 }
 
 fn docs_row(app: &App, w: u16) -> Line<'static> {
+    let c = p();
     let n = app.docs.as_ref().map_or(0, Vec::len);
     let selected = app.docs_selected();
     let left = vec![
-        Span::styled(if selected { " ›" } else { "  " }, Style::new().fg(BLUE)),
-        Span::styled(" design doc ", Style::new().fg(TEXT).add_modifier(Modifier::BOLD)),
-        Span::styled(format!(" {n} "), Style::new().fg(if n > 0 { YELLOW } else { DIM }).add_modifier(Modifier::BOLD)),
+        Span::styled(if selected { " › " } else { "   " }, bold(c.accent)),
+        Span::styled("Design doc", bold(c.text2)),
+        Span::styled(format!("  {n}"), if n > 0 { bold(c.accent) } else { fg(c.muted) }),
     ];
-    let right = if selected { vec![Span::styled("⏎ lista ", Style::new().fg(DIM))] } else { Vec::new() };
-    split_line(left, right, w, selected.then_some(SELECTED_BG))
+    let right = if selected { vec![Span::styled("⏎ lista ", fg(c.muted))] } else { Vec::new() };
+    split_line(left, right, w, selected.then_some(c.selected))
 }
 
 fn docs_title(app: &App, w: u16) -> Line<'static> {
     let n = app.docs.as_ref().map_or(0, Vec::len);
     split_line(
-        vec![Span::styled(" design doc", Style::new().fg(TEXT).add_modifier(Modifier::BOLD))],
-        vec![Span::styled(format!("{n} "), Style::new().fg(DIM))],
+        vec![Span::styled(" Design doc", bold(p().text))],
+        vec![Span::styled(format!("{n} "), fg(p().muted))],
         w,
         None,
     )
 }
 
 fn draw_docs(f: &mut Frame, app: &mut App, area: Rect) {
+    let c = p();
     app.docs_area = area;
     app.docs_top = 0;
     let docs = app.docs.as_deref().unwrap_or_default();
     if docs.is_empty() {
         let msg = vec![
-            Line::from(Span::styled(" nessun documento in questo workspace", Style::new().fg(DIM))),
-            Line::from(Span::styled(" compare quando Claude pubblica un artifact, crea una pagina Notion", Style::new().fg(DIM))),
-            Line::from(Span::styled(" o un Claude Doc, o scrive un file .md", Style::new().fg(DIM))),
+            Line::from(Span::styled(" Nessun documento in questo workspace", fg(c.text2))),
+            Line::from(Span::styled(" compare quando Claude pubblica un artifact, crea una pagina Notion", fg(c.muted))),
+            Line::from(Span::styled(" o un Claude Doc, o scrive un file .md", fg(c.muted))),
         ];
         f.render_widget(Paragraph::new(msg), area);
         return;
@@ -482,44 +503,55 @@ fn draw_docs(f: &mut Frame, app: &mut App, area: Rect) {
         .map(|(i, doc)| {
             let selected = i == sel;
             let color = match doc.kind {
-                DocKind::Artifact => BLUE,
-                DocKind::Notion => TEXT,
-                DocKind::ClaudeDoc => BLUE,
-                DocKind::Markdown => YELLOW,
+                DocKind::Artifact | DocKind::ClaudeDoc => c.accent,
+                DocKind::Notion => c.text2,
+                DocKind::Markdown => c.blue,
             };
             let left = vec![
-                Span::styled(if selected { " ›" } else { "  " }, Style::new().fg(BLUE)),
-                Span::styled(format!(" {:<8} ", doc.kind.label()), Style::new().fg(color)),
-                Span::styled(doc.title.clone(), Style::new().fg(TEXT)),
+                Span::styled(if selected { " ›  " } else { "    " }, bold(c.accent)),
+                Span::styled(format!("{:<9}", doc.kind.label()), fg(color)),
+                Span::styled(doc.title.clone(), fg(c.text)),
             ];
-            let right = vec![Span::styled(format!("{} ", docs::age(doc.at)), Style::new().fg(DIM))];
-            split_line(left, right, area.width, selected.then_some(SELECTED_BG))
+            let right = vec![Span::styled(format!("{} ", docs::age(doc.at)), fg(c.muted))];
+            split_line(left, right, area.width, selected.then_some(c.selected))
         })
         .collect();
     f.render_widget(Paragraph::new(lines), area);
 }
 
 fn diff_title(view: &DiffView, badge: &[Span<'static>], w: u16) -> Line<'static> {
+    let c = p();
     let mut left = badge.to_vec();
-    left.push(Span::styled(format!(" {} ", view.file.status.letter()), Style::new().fg(YELLOW)));
-    left.extend(path_spans(&view.file.path, (w as usize).saturating_sub(30)));
+    let color = match view.file.status {
+        Status::Added | Status::Untracked => c.green,
+        Status::Deleted => c.red,
+        Status::Renamed => c.blue,
+        Status::Modified => c.yellow,
+    };
+    left.push(Span::styled(format!(" {} ", view.file.status.letter()), bold(color)));
+    let mut path = path_spans(&view.file.path, (w as usize).saturating_sub(30));
+    if let Some(name) = path.last_mut() {
+        name.style = bold(c.text);
+    }
+    left.extend(path);
     let mut right = counts(view.file.added, view.file.deleted);
     let n = view.changes.len();
     if n > 0 {
-        right.push(Span::styled(format!("  {}/{n}", view.change_position().max(1)), Style::new().fg(DIM)));
+        right.push(Span::styled(format!("   {}/{n}", view.change_position().max(1)), fg(c.muted)));
     }
     right.push(Span::raw(" "));
     split_line(left, right, w, None)
 }
 
 fn draw_diff(f: &mut Frame, view: &DiffView, area: Rect) {
+    let c = p();
     if let Some(e) = &view.error {
-        f.render_widget(Paragraph::new(Span::styled(format!(" {e}"), Style::new().fg(RED))), area);
+        f.render_widget(Paragraph::new(Span::styled(format!(" {e}"), fg(c.red))), area);
         return;
     }
     if view.rows.is_empty() {
         let msg = format!(" nessuna differenza con {}", view.base);
-        f.render_widget(Paragraph::new(Span::styled(msg, Style::new().fg(DIM))), area);
+        f.render_widget(Paragraph::new(Span::styled(msg, fg(c.muted))), area);
         return;
     }
     let nw = view.number_width;
@@ -533,25 +565,39 @@ fn draw_diff(f: &mut Frame, view: &DiffView, area: Rect) {
             let row = &view.rows[vr.row];
             if matches!(row.kind, Kind::Hunk | Kind::Note) {
                 let text: String = row.segs.iter().map(|s| s.text.as_str()).collect();
-                let label = if row.kind == Kind::Hunk { format!("{:┄<w$} {text}", "", w = nw * 2 + 2) } else { format!(" {text}") };
-                return Line::from(Span::styled(label, Style::new().fg(BLUE).add_modifier(Modifier::DIM)));
+                if row.kind == Kind::Note {
+                    return Line::from(Span::styled(format!(" {text}"), fg(c.muted)));
+                }
+                // A hunk: a faint rule through the gutter, then where it starts.
+                return Line::from(vec![
+                    Span::styled("─".repeat(nw * 2 + 2), fg(c.rule)),
+                    Span::styled(format!(" {text}"), fg(c.muted)),
+                ]);
             }
             let (bg, emph, num_fg) = match row.kind {
-                Kind::Added => (Some(PLUS_BG), PLUS_EMPH, GREEN),
-                Kind::Deleted => (Some(MINUS_BG), MINUS_EMPH, RED),
-                _ => (None, Color::Reset, DIM),
+                Kind::Added => (Some(c.plus_bg), c.plus_emph, c.green),
+                Kind::Deleted => (Some(c.minus_bg), c.minus_emph, c.red),
+                _ => (None, Color::Reset, c.muted),
             };
             let num = |n: Option<u32>| match (vr.first, n) {
                 (true, Some(n)) => format!("{n:>nw$}"),
                 _ => " ".repeat(nw),
             };
+            let num_style = match bg {
+                Some(bg) => Style::new().fg(num_fg).bg(bg),
+                None => fg(num_fg),
+            };
+            let bar = match bg {
+                Some(bg) => Style::new().fg(c.rule).bg(bg),
+                None => fg(c.rule),
+            };
             let mut spans = vec![
-                Span::styled(format!("{} {}", num(row.old), num(row.new)), Style::new().fg(num_fg)),
-                Span::styled(if vr.first { " │ " } else { " ┆ " }, Style::new().fg(DIM)),
+                Span::styled(format!("{} {}", num(row.old), num(row.new)), num_style),
+                Span::styled(if vr.first { " │ " } else { " ┆ " }, bar),
             ];
             let mut used = view.gutter_width();
             for seg in &vr.segs {
-                let mut style = Style::new().fg(seg.fg.unwrap_or(TEXT));
+                let mut style = fg(seg.fg.unwrap_or(c.text));
                 if let Some(bg) = bg {
                     style = style.bg(if seg.emph { emph } else { bg });
                 }

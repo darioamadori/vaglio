@@ -47,9 +47,15 @@ fn syntaxes() -> &'static SyntaxSet {
     SET.get_or_init(two_face::syntax::extra_newlines)
 }
 
+/// Syntax colours that sit quietly on the panel, like the app's own code blocks.
 fn theme() -> &'static Theme {
-    static THEME: OnceLock<Theme> = OnceLock::new();
-    THEME.get_or_init(|| two_face::theme::extra().get(two_face::theme::EmbeddedThemeName::MonokaiExtended).clone())
+    use two_face::theme::EmbeddedThemeName::{Github, OneHalfDark};
+    static LIGHT: OnceLock<Theme> = OnceLock::new();
+    static DARK: OnceLock<Theme> = OnceLock::new();
+    match crate::theme::mode() {
+        crate::theme::Mode::Light => LIGHT.get_or_init(|| two_face::theme::extra().get(Github).clone()),
+        crate::theme::Mode::Dark => DARK.get_or_init(|| two_face::theme::extra().get(OneHalfDark).clone()),
+    }
 }
 
 /// Loads the syntax set and theme ahead of the first diff, so opening one does not stall.

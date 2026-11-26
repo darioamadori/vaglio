@@ -26,6 +26,12 @@ pub fn inside() -> bool {
     std::env::var("__CFBundleIdentifier").is_ok_and(|id| id == BUNDLE)
 }
 
+/// The app's theme (Settings → Appearance): "light", "dark" or "system".
+pub fn theme_setting() -> Option<String> {
+    let v: Value = serde_json::from_slice(&std::fs::read(app_dir().join("config.json")).ok()?).ok()?;
+    v["userThemeMode"].as_str().map(str::to_string)
+}
+
 /// The metadata file of every chat, `claude-code-sessions/<account>/<org>/local_<uuid>.json`.
 fn chat_files() -> impl Iterator<Item = PathBuf> {
     std::fs::read_dir(app_dir().join("claude-code-sessions"))
