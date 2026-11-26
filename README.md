@@ -31,7 +31,7 @@ exact words that changed.
    app/routes
        checkout.tsx                                               +30 −6
 
-   Design doc  2                                               PR → team
+ ←   →     Design doc  2                                       PR → team
 ```
 
 Press <kbd>Enter</kbd> and the list gives way to the diff, full pane:
@@ -127,7 +127,7 @@ What it reads sits under `<worktrees>/.workspaces/`, written by hooks of the cha
 <section id>.review   what /pr-review was last run with
 ```
 
-`current`, the worktree a chat of the Section wrote in last, comes first with its `●`. The
+`current`, the worktree a chat of the Section wrote in last, comes first with its green `●`. The
 header shows the Section's name, and a ticket key in it works as in herdr.
 
 ### Config
@@ -263,7 +263,7 @@ scopes also does. `vaglio --check-jira AB-12` prints the ticket's status, or why
 
 ## Design documents
 
-At the left of the pane's bottom line, with **PR → team** on its right, **design doc** counts the design documents the chats of the
+On the pane's bottom line, after back and forward and with **PR → team** on its right, **design doc** counts the design documents the chats of the
 workspace have written: published artifacts, Notion pages, Claude Docs and Markdown files.
 <kbd>Enter</kbd> on it lists them, newest first; <kbd>Enter</kbd> on one opens it where it
 belongs, not in the terminal: a Notion page in the Notion app, an artifact or a Claude Doc in the
@@ -329,7 +329,7 @@ selects a file or a document, a second click on it opens it; a click on a pull r
 that pull request, and a click on the title the workspace's Jira ticket. A click on **PR → team**
 opens the message for the team; in its popup, a click places the cursor or presses a button.
 
-The **←** and **→** at the start of the title line are back and forward, for moving around
+The **←** and **→** at the start of the bottom line are back and forward, for moving around
 without the keyboard: **←** leaves a diff or the design documents list for the list, **→** returns
 to the diff it left, at the same line (or to the documents list, on the same document). An arrow
 with nowhere to go is drawn faint. They stand in for the mouse's side buttons, which the Claude

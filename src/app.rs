@@ -947,9 +947,10 @@ mod tests {
         assert_ne!(app.selected, Some(Sel::Docs));
     }
 
+    /// Back and forward at the start of the footer, the line under the list.
     fn nav_buttons(app: &mut App) {
-        app.back_button = Some(Rect { x: 0, y: 0, width: 3, height: 1 });
-        app.forward_button = Some(Rect { x: 4, y: 0, width: 3, height: 1 });
+        app.back_button = Some(Rect { x: 0, y: 11, width: 3, height: 1 });
+        app.forward_button = Some(Rect { x: 4, y: 11, width: 3, height: 1 });
     }
 
     #[test]
@@ -960,13 +961,13 @@ mod tests {
         app.move_by(1);
         app.open();
         app.view.as_mut().unwrap().scroll = 42;
-        app.click(1, 0);
+        app.click(1, 11);
         assert!(app.view.is_none());
         assert_eq!(app.selected, Some(Sel::File(PathBuf::from("/nowhere"), "b.rs".into())));
         // Moving around the list keeps the way forward.
         app.move_by(-1);
         assert!(app.can_go_forward());
-        app.click(5, 0);
+        app.click(5, 11);
         let view = app.view.as_ref().expect("forward reopens the diff");
         assert_eq!((view.file.path.as_str(), view.scroll), ("b.rs", 42));
         assert_eq!(app.selected, Some(Sel::File(PathBuf::from("/nowhere"), "b.rs".into())));
@@ -993,13 +994,16 @@ mod tests {
     }
 
     #[test]
-    fn a_faint_button_does_not_open_the_ticket_under_it() {
+    fn a_faint_arrow_does_nothing() {
         let mut app = app_with_two_files();
         nav_buttons(&mut app);
-        app.ticket = Some(Ticket { key: "AB-1".into(), status: None, url: None });
-        app.click(1, 0);
-        app.click(5, 0);
-        assert!(app.flash.is_none(), "a click on a faint arrow reached the title: {:?}", app.flash);
+        app.docs = Some(Vec::new());
+        app.docs_row_area = Some(Rect { x: 7, y: 11, width: 17, height: 1 });
+        let before = app.selected.clone();
+        app.click(1, 11);
+        app.click(5, 11);
+        assert_eq!(app.selected, before);
+        assert!(app.view.is_none() && app.docs_view.is_none());
     }
 
     #[test]

@@ -39,9 +39,8 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         app.flash = None;
     }
     let flash = app.flash.as_ref().map(|(msg, _)| Line::from(Span::styled(format!(" {msg}"), fg(p().accent))));
-    // The back and forward buttons and the title, a rule under them like the app's pane headers,
-    // the body, the footer.
-    let title = draw_nav(f, app, Rect { height: 1, ..area });
+    // The title, a rule under it like the app's pane headers, the body, the footer.
+    let title = Rect { height: 1, ..area };
     f.render_widget(Paragraph::new(rule(area.width)), Rect { y: area.y + 1, height: 1, ..area });
     let body = Rect { y: area.y + 2, height: area.height - 3, ..area };
     let footer = Rect { y: area.bottom() - 1, height: 1, ..area };
@@ -49,7 +48,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         f.render_widget(Paragraph::new(docs_title(app, title.width)), title);
         draw_docs(f, app, body);
         let hints = keys(&[("j/k", "muovi"), ("⏎", "apri"), ("y", "copia link"), ("esc", "lista")]);
-        draw_footer(f, app, flash.unwrap_or(hints).spans, None, footer);
+        draw_footer(f, app, Vec::new(), flash.unwrap_or(hints).spans, footer);
     } else if let Some(view) = app.view.as_mut() {
         view.layout(body.width, body.height);
         let view = app.view.as_ref().unwrap();
@@ -65,21 +64,15 @@ pub fn draw(f: &mut Frame, app: &mut App) {
             ("y", "copia path"),
             ("esc", "lista"),
         ]);
-        draw_footer(f, app, flash.unwrap_or(hints).spans, None, footer);
+        draw_footer(f, app, Vec::new(), flash.unwrap_or(hints).spans, footer);
     } else {
         f.render_widget(Paragraph::new(list_title(app, title.width)), title);
-        // No key legend under the list: the footer holds the documents row, the last message
-        // after it, and the team's button on the right.
+        // No key legend under the list: the footer holds the documents row and the last message.
         let list = if app.docs.is_some() && body.height > 2 { Rect { height: body.height - 1, ..body } } else { body };
         app.list_area = list;
         draw_list(f, app, list);
-        let (mut left, bg) = if app.docs.is_some() { docs_row(app) } else { (Vec::new(), None) };
-        app.docs_row_area = app.docs.is_some().then_some(footer);
-        if let Some(flash) = flash {
-            left.push(Span::raw(" "));
-            left.extend(flash.spans);
-        }
-        draw_footer(f, app, left, bg, footer);
+        let docs = if app.docs.is_some() { docs_row(app) } else { Vec::new() };
+        draw_footer(f, app, docs, flash.map(|l| l.spans).unwrap_or_default(), footer);
     }
     if app.announce.is_some() {
         draw_announce(f, app, area);
@@ -94,42 +87,44 @@ const ANNOUNCE_BUTTON: &str = " PR → team ";
 const BACK_BUTTON: &str = " ← ";
 const FORWARD_BUTTON: &str = " → ";
 
-/// Back and forward, at the start of the title line like the app's own arrows, for moving around
-/// with the mouse alone: the app keeps the mouse's side buttons for switching chats. A button with
-/// nowhere to go is drawn faint, and a click on it does nothing. Returns what is left of the line
-/// for the title.
-fn draw_nav(f: &mut Frame, app: &mut App, line: Rect) -> Rect {
+/// The footer: back and forward, then the documents row when given, then `rest` (the key hints
+/// or the last message), and the button for the team's message on the right.
+///
+/// Back and forward are there for moving around with the mouse alone: the app keeps the mouse's
+/// side buttons for switching chats. One with nowhere to go is drawn faint, and a click on it does
+/// nothing.
+fn draw_footer(f: &mut Frame, app: &mut App, docs: Vec<Span<'static>>, rest: Vec<Span<'static>>, area: Rect) {
     let c = p();
-    let w = BACK_BUTTON.width() as u16;
     app.back_button = None;
     app.forward_button = None;
-    if line.width < 2 * w + 30 {
-        return line;
-    }
-    let button = |text: &'static str, enabled: bool| {
-        Span::styled(text, if enabled { Style::new().fg(c.text).bg(c.selected).add_modifier(Modifier::BOLD) } else { fg(c.muted) })
-    };
-    let (back, forward) = (app.can_go_back(), app.can_go_forward());
-    let spans = vec![button(BACK_BUTTON, back), Span::raw(" "), button(FORWARD_BUTTON, forward)];
-    f.render_widget(Paragraph::new(Line::from(spans)), line);
-    app.back_button = Some(Rect { x: line.x, width: w, ..line });
-    app.forward_button = Some(Rect { x: line.x + w + 1, width: w, ..line });
-    let used = 2 * w + 1;
-    Rect { x: line.x + used, width: line.width - used, ..line }
-}
-
-/// The footer: `left` (hints, the documents row, the last message), the button for the team's
-/// message on the right, the line on `bg` when given.
-fn draw_footer(f: &mut Frame, app: &mut App, left: Vec<Span<'static>>, bg: Option<Color>, area: Rect) {
-    let w = ANNOUNCE_BUTTON.width() as u16;
+    app.docs_row_area = None;
     app.announce_button = None;
+    let mut left = Vec::new();
+    let mut x = area.x;
+    let nav = BACK_BUTTON.width() as u16;
+    if area.width >= 2 * nav + 30 {
+        let button = |text: &'static str, enabled: bool| {
+            Span::styled(text, if enabled { Style::new().fg(c.text).bg(c.selected).add_modifier(Modifier::BOLD) } else { fg(c.muted) })
+        };
+        left.extend([button(BACK_BUTTON, app.can_go_back()), Span::raw(" "), button(FORWARD_BUTTON, app.can_go_forward())]);
+        app.back_button = Some(Rect { x, width: nav, ..area });
+        app.forward_button = Some(Rect { x: x + nav + 1, width: nav, ..area });
+        x += 2 * nav + 1;
+    }
+    if !docs.is_empty() {
+        let w = (width(&docs) as u16).min(area.right().saturating_sub(x));
+        app.docs_row_area = Some(Rect { x, width: w, ..area });
+        left.extend(docs);
+    }
+    left.extend(rest);
+    let w = ANNOUNCE_BUTTON.width() as u16;
     let right = if area.width < w + 20 {
         Vec::new()
     } else {
         app.announce_button = Some(Rect { x: area.right() - w, width: w, ..area });
-        vec![Span::styled(ANNOUNCE_BUTTON, Style::new().fg(p().on_button).bg(p().button).add_modifier(Modifier::BOLD))]
+        vec![Span::styled(ANNOUNCE_BUTTON, Style::new().fg(c.on_button).bg(c.button).add_modifier(Modifier::BOLD))]
     };
-    f.render_widget(Paragraph::new(split_line(left, right, area.width, bg)), area);
+    f.render_widget(Paragraph::new(split_line(left, right, area.width, None)), area);
 }
 
 /// The popup with the message for the team, over the whole pane: the text, editable, then what
@@ -395,10 +390,10 @@ fn list_line(app: &App, item: Item, selected: bool, w: u16) -> Line<'static> {
             match &group.tree {
                 Ok(t) => {
                     let (a, d) = t.totals();
-                    // The worktree a chat wrote in last: Claude's clay, like the app's active chat.
+                    // The worktree a chat wrote in last: a green dot.
                     let own = app.current.as_ref() == Some(&t.root);
                     let left = vec![
-                        Span::styled(if own { " ● " } else { "   " }, fg(c.accent)),
+                        Span::styled(if own { " ● " } else { "   " }, fg(c.green)),
                         Span::styled(t.repo.clone(), bold(c.text)),
                     ];
                     let right = if t.files.is_empty() { Vec::new() } else { count_cols(Some(a), Some(d), count_widths(t)) };
@@ -559,18 +554,21 @@ fn pr_line(status: Option<&PrStatus>, w: u16) -> Line<'static> {
     }
 }
 
-/// The documents row, at the start of the footer: its name and count, and the footer's background
-/// when it is selected.
-fn docs_row(app: &App) -> (Vec<Span<'static>>, Option<Color>) {
+/// The documents row, in the footer after back and forward: its name and count, on the
+/// selection's background when selected.
+fn docs_row(app: &App) -> Vec<Span<'static>> {
     let c = p();
     let n = app.docs.as_ref().map_or(0, Vec::len);
     let selected = app.docs_selected();
     let spans = vec![
-        Span::styled(if selected { " › " } else { "   " }, bold(c.accent)),
+        Span::styled(if selected { "  › " } else { "    " }, bold(c.accent)),
         Span::styled("Design doc", bold(c.text2)),
-        Span::styled(format!("  {n}"), if n > 0 { bold(c.accent) } else { fg(c.muted) }),
+        Span::styled(format!("  {n} "), if n > 0 { bold(c.accent) } else { fg(c.muted) }),
     ];
-    (spans, selected.then_some(c.selected))
+    if !selected {
+        return spans;
+    }
+    spans.into_iter().map(|s| Span { style: s.style.bg(c.selected), ..s }).collect()
 }
 
 fn docs_title(app: &App, w: u16) -> Line<'static> {
