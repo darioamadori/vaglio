@@ -9,20 +9,29 @@ delta-style diff: line numbers on both sides, syntax colours, red and green line
 exact words that changed.
 
 ```
- PROJ-42 checkout rework                                           9 file
-──────────────────────────────────────────────────────────────────────────
- ● api  feature/PROJ-42-checkout-rework                           +412 −35
-     Draft   #128  PROJ-42: rework checkout discounts
- ›   M src/checkout/cart.py                                         +48 −9
-     A src/checkout/discounts.py                                      +120
-     M src/checkout/payment.py                                     +61 −22
-     A tests/checkout/test_discounts.py                               +140
-   web  feature/PROJ-42-checkout-ui                                 +44 −8
-     Nessuna PR   p per crearla
-     M app/routes/checkout.tsx                                      +30 −6
-     M app/components/CartSummary.tsx                               +14 −2
+ PROJ-42 checkout rework                                          6 file
+─────────────────────────────────────────────────────────────────────────
+ ● api                                                          +369 −31
+   feature/PROJ-42-checkout-rework
+   Draft   #128  PROJ-42: rework checkout discounts
 
-   Design doc  2                                                PR → team
+   src/checkout
+ ›     cart.py                                                   +48  −9
+     A discounts.py                                             +120
+       payment.py                                                +61 −22
+   tests/checkout
+     A test_discounts.py                                        +140
+
+   web                                                            +44 −8
+   feature/PROJ-42-checkout-ui
+   Nessuna PR   p per crearla
+
+   app/components
+       CartSummary.tsx                                            +14 −2
+   app/routes
+       checkout.tsx                                               +30 −6
+
+   Design doc  2                                               PR → team
 ```
 
 Press <kbd>Enter</kbd> and the list gives way to the diff, full pane:

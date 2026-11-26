@@ -9,10 +9,10 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Clear, Paragraph};
 use unicode_width::UnicodeWidthStr;
 
-use crate::app::{App, DiffView, Item};
+use crate::app::{App, DiffView, Item, dir_of};
 use crate::diff::Kind;
 use crate::docs::{self, Kind as DocKind};
-use crate::git::Status;
+use crate::git::{Status, Tree};
 use crate::jira::TicketStatus;
 use crate::pr::PrStatus;
 use crate::theme::p;
@@ -361,9 +361,10 @@ fn draw_list(f: &mut Frame, app: &mut App, area: Rect) {
     }
     let height = area.height as usize;
     if let Some(sel) = app.selected_index() {
-        // Keep the group header visible when its first file is selected.
         let mut top = sel;
-        while top > 0 && matches!(app.items[top - 1], Item::Header(_) | Item::Pr(_)) {
+        // Keep what heads the selected file in view: its directory, and the worktree's header
+        // when it is the first.
+        while top > 0 && !matches!(app.items[top - 1], Item::File(..)) && !matches!(app.items[top], Item::Header(_)) {
             top -= 1;
         }
         if top < app.list_scroll {
@@ -388,6 +389,7 @@ fn draw_list(f: &mut Frame, app: &mut App, area: Rect) {
 fn list_line(app: &App, item: Item, selected: bool, w: u16) -> Line<'static> {
     let c = p();
     match item {
+        Item::Gap => Line::default(),
         Item::Header(g) => {
             let group = &app.groups[g];
             match &group.tree {
@@ -395,58 +397,141 @@ fn list_line(app: &App, item: Item, selected: bool, w: u16) -> Line<'static> {
                     let (a, d) = t.totals();
                     // The worktree a chat wrote in last: Claude's clay, like the app's active chat.
                     let own = app.current.as_ref() == Some(&t.root);
-                    let mut left = vec![
+                    let left = vec![
                         Span::styled(if own { " ● " } else { "   " }, fg(c.accent)),
                         Span::styled(t.repo.clone(), bold(c.text)),
-                        Span::styled(format!("  {}", t.branch), fg(c.muted)),
                     ];
-                    if !t.base.ends_with("main") {
-                        left.push(Span::styled(format!(" → {}", t.base.trim_start_matches("origin/")), fg(c.muted)));
-                    }
-                    let mut right = if t.files.is_empty() { Vec::new() } else { counts(Some(a), Some(d)) };
-                    right.push(Span::raw(" "));
+                    let right = if t.files.is_empty() { Vec::new() } else { count_cols(Some(a), Some(d), count_widths(t)) };
                     split_line(left, right, w, None)
                 }
                 Err(_) => Line::from(Span::styled(format!("   {}", group.root.display()), bold(c.text))),
             }
         }
+        Item::Branch(g) => {
+            let Some(t) = app.tree(g) else { return Line::default() };
+            let mut left = vec![Span::styled(format!("   {}", t.branch), fg(c.muted))];
+            if !t.base.ends_with("main") {
+                left.push(Span::styled(format!(" → {}", t.base.trim_start_matches("origin/")), fg(c.muted)));
+            }
+            split_line(left, Vec::new(), w, None)
+        }
         Item::Pr(g) => pr_line(app.groups[g].pr.as_ref(), w),
+        Item::Dir(g, f) => {
+            let Some(file) = app.tree(g).and_then(|t| t.files.get(f)) else { return Line::default() };
+            let room = (w as usize).saturating_sub(4);
+            Line::from(Span::styled(format!("   {}", short_dir(dir_of(&file.path), room)), fg(c.muted)))
+        }
         Item::Empty(g) => match &app.groups[g].tree {
-            Ok(_) => Line::from(Span::styled("     nessuna modifica rispetto alla base", fg(c.muted))),
-            Err(e) => Line::from(Span::styled(format!("     {e}"), fg(c.red))),
+            Ok(_) => Line::from(Span::styled("   nessuna modifica rispetto alla base", fg(c.muted))),
+            Err(e) => Line::from(Span::styled(format!("   {e}"), fg(c.red))),
         },
         Item::File(..) => {
-            let Some((_, file)) = app.file(item) else { return Line::default() };
-            let color = match file.status {
-                Status::Added | Status::Untracked => c.green,
-                Status::Deleted => c.red,
-                Status::Renamed => c.blue,
-                Status::Modified => c.yellow,
+            let Some((tree, file)) = app.file(item) else { return Line::default() };
+            // Only what is not a plain change gets a letter: new, deleted, renamed.
+            let (letter, color) = match file.status {
+                Status::Added | Status::Untracked => ('A', c.green),
+                Status::Deleted => ('D', c.red),
+                Status::Renamed => ('R', c.blue),
+                Status::Modified => (' ', c.text),
             };
-            let mut right = counts(file.added, file.deleted);
-            right.push(Span::raw(" "));
-            let room = (w as usize).saturating_sub(width(&right) + 8);
-            let mut left = vec![
-                Span::styled(if selected { " ›   " } else { "     " }, bold(c.accent)),
-                Span::styled(format!("{} ", file.status.letter()), bold(color)),
+            // A file at the root sits level with the directories, the others under theirs.
+            let indent = if dir_of(&file.path).is_empty() { " " } else { "   " };
+            let name = file.path.rsplit('/').next().unwrap_or(&file.path).to_string();
+            let left = vec![
+                Span::styled(if selected { " ›" } else { "  " }, bold(c.accent)),
+                Span::raw(indent),
+                Span::styled(format!("{letter} "), bold(color)),
+                Span::styled(name, if selected { bold(c.text) } else { fg(c.text) }),
             ];
-            left.extend(path_spans(&file.path, room));
+            let right = count_cols(file.added, file.deleted, count_widths(tree));
             split_line(left, right, w, selected.then_some(c.selected))
         }
     }
 }
 
+/// The widths of a worktree's `+added` and `−deleted` columns, its totals included, so that every
+/// number lines up under the header's.
+fn count_widths(t: &Tree) -> (usize, usize) {
+    let (a, d) = t.totals();
+    let w = |n: Option<u32>| n.filter(|&n| n > 0).map_or(0, |n| n.to_string().len() + 1);
+    let mut aw = t.files.iter().map(|f| w(f.added)).chain([w(Some(a))]).max().unwrap_or(0);
+    let dw = t.files.iter().map(|f| w(f.deleted)).chain([w(Some(d))]).max().unwrap_or(0);
+    // Room for "bin" when a binary file is there.
+    let both = aw + dw + usize::from(aw > 0 && dw > 0);
+    if both < 3 && t.files.iter().any(|f| f.added.is_none() || f.deleted.is_none()) {
+        aw += 3 - both;
+    }
+    (aw, dw)
+}
+
+/// `+48  −9`, each number right-aligned in its column; `bin` across both for a binary file.
+fn count_cols(added: Option<u32>, deleted: Option<u32>, (aw, dw): (usize, usize)) -> Vec<Span<'static>> {
+    let c = p();
+    let (Some(a), Some(d)) = (added, deleted) else {
+        let both = aw + dw + usize::from(aw > 0 && dw > 0);
+        return vec![Span::styled(format!("{:>both$} ", "bin"), fg(c.muted))];
+    };
+    let num = |n: u32, sign: char| if n > 0 { format!("{sign}{n}") } else { String::new() };
+    let mut spans = Vec::new();
+    if aw > 0 {
+        spans.push(Span::styled(format!("{:>aw$}", num(a, '+')), fg(c.green)));
+    }
+    if dw > 0 {
+        if aw > 0 {
+            spans.push(Span::raw(" "));
+        }
+        spans.push(Span::styled(format!("{:>dw$}", num(d, '−')), fg(c.red)));
+    }
+    spans.push(Span::raw(" "));
+    spans
+}
+
+/// A directory over its files: whole when it fits, else its first two parts (or the first), `…`
+/// and as much of its end as fits: `libs/ai-agents/…/order_updates_summary`.
+fn short_dir(dir: &str, room: usize) -> String {
+    if dir.width() <= room {
+        return dir.to_string();
+    }
+    let parts: Vec<&str> = dir.split('/').collect();
+    for keep in [2, 1] {
+        if parts.len() <= keep + 1 {
+            continue;
+        }
+        let head = format!("{}/…", parts[..keep].join("/"));
+        let mut tail = String::new();
+        for part in parts[keep..].iter().rev() {
+            let longer = format!("/{part}{tail}");
+            if head.width() + longer.width() > room {
+                break;
+            }
+            tail = longer;
+        }
+        if !tail.is_empty() {
+            return format!("{head}{tail}");
+        }
+    }
+    // Not even the last part fits after the first: the end alone, cut from the left.
+    let mut end = String::new();
+    for ch in dir.chars().rev() {
+        if end.width() + 2 > room {
+            break;
+        }
+        end.insert(0, ch);
+    }
+    format!("…{end}")
+}
+
 fn pr_line(status: Option<&PrStatus>, w: u16) -> Line<'static> {
     let c = p();
-    let dim = |t: &str| Line::from(Span::styled(format!("     {t}"), fg(c.muted)));
+    let dim = |t: &str| Line::from(Span::styled(format!("   {t}"), fg(c.muted)));
     match status {
         None => dim("PR …"),
         Some(PrStatus::NoHost) => dim("PR: origin non è su Bitbucket né su GitHub"),
         Some(PrStatus::OnBase) => dim("branch di integrazione: niente PR"),
         Some(PrStatus::NoCredentials) => dim("PR: nessun token Bitbucket (vedi README)"),
-        Some(PrStatus::Error(e)) => Line::from(Span::styled(format!("     {e}"), fg(c.red))),
+        Some(PrStatus::Error(e)) => Line::from(Span::styled(format!("   {e}"), fg(c.red))),
         Some(PrStatus::Missing { .. }) => Line::from(vec![
-            Span::raw("     "),
+            Span::raw("   "),
             pill("Nessuna PR", c.text2, c.selected),
             Span::styled("  ", fg(c.muted)),
             Span::styled("p", bold(c.text2)),
@@ -461,7 +546,7 @@ fn pr_line(status: Option<&PrStatus>, w: u16) -> Line<'static> {
             };
             split_line(
                 vec![
-                    Span::raw("     "),
+                    Span::raw("   "),
                     pill(badge, color, bg),
                     Span::styled(format!("  #{}", pr.id), fg(c.muted)),
                     Span::styled(format!("  {}", pr.title), fg(c.text2)),
@@ -633,4 +718,18 @@ fn draw_diff(f: &mut Frame, view: &DiffView, area: Rect) {
         })
         .collect();
     f.render_widget(Paragraph::new(lines), area);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_long_directory_keeps_its_start_and_its_end() {
+        assert_eq!(short_dir("libs/ai-agents/ai_agents", 40), "libs/ai-agents/ai_agents");
+        let dir = "libs/ai-agents/tests/unit/test_agents/test_order_updates_summary";
+        assert_eq!(short_dir(dir, 45), "libs/ai-agents/…/test_order_updates_summary");
+        assert_eq!(short_dir(dir, 33), "libs/…/test_order_updates_summary");
+        assert_eq!(short_dir(dir, 12), "…tes_summary");
+    }
 }

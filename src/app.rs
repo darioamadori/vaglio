@@ -55,11 +55,22 @@ pub enum Place {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Item {
     Header(usize),
-    /// The pull request line under a header.
+    /// The branch, under the header.
+    Branch(usize),
+    /// The pull request line under the branch.
     Pr(usize),
+    /// A directory's name over its files, given by its first file.
+    Dir(usize, usize),
     File(usize, usize),
     /// A worktree with nothing changed, or one git could not read.
     Empty(usize),
+    /// A blank line, between a header and its files and between worktrees.
+    Gap,
+}
+
+/// `libs/x/y.py` → `libs/x`; a file at the root → "".
+pub fn dir_of(path: &str) -> &str {
+    path.rfind('/').map_or("", |i| &path[..i])
 }
 
 pub struct App {
@@ -156,14 +167,33 @@ impl App {
             _ => {}
         }
         self.items.clear();
+        // Each worktree: its header, branch and pull request, then its files under their
+        // directories, the files at the root first.
         for (g, group) in self.groups.iter().enumerate() {
-            self.items.push(Item::Header(g));
-            if group.tree.is_ok() {
-                self.items.push(Item::Pr(g));
+            if g > 0 {
+                self.items.push(Item::Gap);
             }
-            match &group.tree {
-                Ok(t) if !t.files.is_empty() => self.items.extend((0..t.files.len()).map(|f| Item::File(g, f))),
-                _ => self.items.push(Item::Empty(g)),
+            self.items.push(Item::Header(g));
+            let Ok(t) = &group.tree else {
+                self.items.push(Item::Empty(g));
+                continue;
+            };
+            self.items.extend([Item::Branch(g), Item::Pr(g)]);
+            if t.files.is_empty() {
+                self.items.push(Item::Empty(g));
+                continue;
+            }
+            self.items.push(Item::Gap);
+            let mut order: Vec<usize> = (0..t.files.len()).collect();
+            order.sort_by_key(|&f| (dir_of(&t.files[f].path), &t.files[f].path));
+            let mut last = None;
+            for f in order {
+                let dir = dir_of(&t.files[f].path);
+                if !dir.is_empty() && last != Some(dir) {
+                    self.items.push(Item::Dir(g, f));
+                }
+                last = Some(dir);
+                self.items.push(Item::File(g, f));
             }
         }
         if moved {
@@ -517,7 +547,7 @@ impl App {
                     self.selected = key;
                 }
             }
-            Item::Header(g) | Item::Pr(g) | Item::Empty(g) => {
+            Item::Header(g) | Item::Branch(g) | Item::Pr(g) | Item::Empty(g) => {
                 let first = self.files().find(|&i| matches!(i, Item::File(fg, _) if fg == g));
                 if let Some(first) = first {
                     self.selected = self.key(first);
@@ -526,6 +556,8 @@ impl App {
                     self.open_pr_of(Some(g));
                 }
             }
+            Item::Dir(g, f) => self.selected = self.key(Item::File(g, f)),
+            Item::Gap => {}
         }
     }
 
@@ -812,7 +844,11 @@ mod tests {
     use crate::git::Status;
 
     fn app_with_two_files() -> App {
-        let file = |path: &str| FileChange { path: path.into(), old_path: None, status: Status::Modified, added: Some(1), deleted: Some(0) };
+        app_with(&["a.rs", "b.rs"])
+    }
+
+    fn app_with(paths: &[&str]) -> App {
+        let file = |path: &&str| FileChange { path: (*path).into(), old_path: None, status: Status::Modified, added: Some(1), deleted: Some(0) };
         let tree = Tree {
             root: PathBuf::from("/nowhere"),
             repo: "repo".into(),
@@ -820,7 +856,7 @@ mod tests {
             base: "origin/main".into(),
             merge_base: "HEAD".into(),
             head: None,
-            files: vec![file("a.rs"), file("b.rs")],
+            files: paths.iter().map(file).collect(),
         };
         let group = Group { root: tree.root.clone(), tree: Ok(tree), pr: None };
         let mut app = App::new();
@@ -832,12 +868,36 @@ mod tests {
     #[test]
     fn a_click_selects_and_a_second_click_opens() {
         let mut app = app_with_two_files();
-        // Rows: header (y=1), PR line (y=2), a.rs (y=3), b.rs (y=4).
-        app.click(5, 4);
+        // Rows: header (y=1), branch (y=2), PR line (y=3), blank (y=4), a.rs (y=5), b.rs (y=6).
+        app.click(5, 6);
         assert_eq!(app.selected, Some(Sel::File(PathBuf::from("/nowhere"), "b.rs".into())));
         assert!(app.view.is_none());
-        app.click(5, 4);
+        app.click(5, 6);
         assert_eq!(app.view.as_ref().map(|v| v.file.path.as_str()), Some("b.rs"));
+    }
+
+    #[test]
+    fn files_sit_under_their_directory_the_root_ones_first() {
+        // In git's order a subdirectory's files split those of its parent.
+        let mut app = app_with(&["src/a.rs", "src/ui/b.rs", "src/z.rs", "top.rs"]);
+        let lines: Vec<String> = app
+            .items
+            .iter()
+            .filter_map(|&i| match i {
+                Item::Dir(g, f) => Some(format!("{}/", dir_of(&app.groups[g].tree.as_ref().unwrap().files[f].path))),
+                Item::File(..) => app.file(i).map(|(_, f)| f.path.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(lines, ["top.rs", "src/", "src/a.rs", "src/z.rs", "src/ui/", "src/ui/b.rs"]);
+        // The keys walk the files in the order they are drawn.
+        app.select_edge(false);
+        app.move_by(2);
+        assert_eq!(app.selected, Some(Sel::File(PathBuf::from("/nowhere"), "src/z.rs".into())));
+        // A click on a directory selects its first file.
+        let dir = app.items.iter().position(|i| matches!(i, Item::Dir(..))).unwrap();
+        app.click(5, app.list_area.y + dir as u16);
+        assert_eq!(app.selected, Some(Sel::File(PathBuf::from("/nowhere"), "src/a.rs".into())));
     }
 
     #[test]
