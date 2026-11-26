@@ -39,20 +39,21 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         app.flash = None;
     }
     let flash = app.flash.as_ref().map(|(msg, _)| Line::from(Span::styled(format!(" {msg}"), fg(p().accent))));
-    // The title, a rule under it like the app's pane headers, the body, the footer.
-    let title = Rect { height: 1, ..area };
+    // The back and forward buttons and the title, a rule under them like the app's pane headers,
+    // the body, the footer.
+    let title = draw_nav(f, app, Rect { height: 1, ..area });
     f.render_widget(Paragraph::new(rule(area.width)), Rect { y: area.y + 1, height: 1, ..area });
     let body = Rect { y: area.y + 2, height: area.height - 3, ..area };
     let footer = Rect { y: area.bottom() - 1, height: 1, ..area };
     if app.docs_view.is_some() {
-        f.render_widget(Paragraph::new(docs_title(app, area.width)), title);
+        f.render_widget(Paragraph::new(docs_title(app, title.width)), title);
         draw_docs(f, app, body);
         let hints = keys(&[("j/k", "muovi"), ("⏎", "apri"), ("y", "copia link"), ("esc", "lista")]);
         draw_footer(f, app, flash.unwrap_or(hints), footer);
     } else if let Some(view) = app.view.as_mut() {
         view.layout(body.width, body.height);
         let view = app.view.as_ref().unwrap();
-        f.render_widget(Paragraph::new(diff_title(view, &review_badge(app), area.width)), title);
+        f.render_widget(Paragraph::new(diff_title(view, &review_badge(app), title.width)), title);
         draw_diff(f, view, body);
         let hints = keys(&[
             ("j/k", "scorri"),
@@ -66,7 +67,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         ]);
         draw_footer(f, app, flash.unwrap_or(hints), footer);
     } else {
-        f.render_widget(Paragraph::new(list_title(app, area.width)), title);
+        f.render_widget(Paragraph::new(list_title(app, title.width)), title);
         // The documents row sits at the foot of the pane, whatever the list's length.
         app.docs_row_area = None;
         let list = if app.docs.is_some() && body.height > 2 {
@@ -97,6 +98,32 @@ fn rule(w: u16) -> Line<'static> {
 }
 
 const ANNOUNCE_BUTTON: &str = " PR → team ";
+const BACK_BUTTON: &str = " ← ";
+const FORWARD_BUTTON: &str = " → ";
+
+/// Back and forward, at the start of the title line like the app's own arrows, for moving around
+/// with the mouse alone: the app keeps the mouse's side buttons for switching chats. A button with
+/// nowhere to go is drawn faint, and a click on it does nothing. Returns what is left of the line
+/// for the title.
+fn draw_nav(f: &mut Frame, app: &mut App, line: Rect) -> Rect {
+    let c = p();
+    let w = BACK_BUTTON.width() as u16;
+    app.back_button = None;
+    app.forward_button = None;
+    if line.width < 2 * w + 30 {
+        return line;
+    }
+    let button = |text: &'static str, enabled: bool| {
+        Span::styled(text, if enabled { Style::new().fg(c.text).bg(c.selected).add_modifier(Modifier::BOLD) } else { fg(c.muted) })
+    };
+    let (back, forward) = (app.can_go_back(), app.can_go_forward());
+    let spans = vec![button(BACK_BUTTON, back), Span::raw(" "), button(FORWARD_BUTTON, forward)];
+    f.render_widget(Paragraph::new(Line::from(spans)), line);
+    app.back_button = Some(Rect { x: line.x, width: w, ..line });
+    app.forward_button = Some(Rect { x: line.x + w + 1, width: w, ..line });
+    let used = 2 * w + 1;
+    Rect { x: line.x + used, width: line.width - used, ..line }
+}
 
 /// The footer: hints or the last message on the left, the button for the team's message on the right.
 fn draw_footer(f: &mut Frame, app: &mut App, left: Line<'static>, area: Rect) {

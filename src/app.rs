@@ -42,6 +42,15 @@ pub enum Sel {
     Docs,
 }
 
+/// What the back button left, for the forward button to return to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// A diff, at the line it was scrolled to.
+    Diff { root: PathBuf, path: String, full: bool, wrap: bool, scroll: usize },
+    /// The design documents list, on the selected one.
+    Docs(usize),
+}
+
 /// One line of the file list.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Item {
@@ -83,6 +92,12 @@ pub struct App {
     pub announce_kept: Option<(Vec<String>, String)>,
     /// Where the last frame drew the button that opens the popup.
     pub announce_button: Option<Rect>,
+    /// Where the forward button goes: the screen the back button (or Esc) last left.
+    pub forward: Option<Place>,
+    /// Where the last frame drew the back and forward buttons, enabled or not: a click on a faint
+    /// one must not fall through to the title under it.
+    pub back_button: Option<Rect>,
+    pub forward_button: Option<Rect>,
 }
 
 impl App {
@@ -109,6 +124,9 @@ impl App {
             announce: None,
             announce_kept: None,
             announce_button: None,
+            forward: None,
+            back_button: None,
+            forward_button: None,
         }
     }
 
@@ -238,6 +256,7 @@ impl App {
     pub fn open(&mut self) {
         if self.docs_selected() {
             self.docs_view = Some(0);
+            self.forward = None;
             return;
         }
         let Some(i) = self.selected_index() else { return };
@@ -246,6 +265,59 @@ impl App {
         let mut view = DiffView::open(tree, file, full, wrap);
         view.jump_to_first_change = true;
         self.view = Some(view);
+        self.forward = None;
+    }
+
+    /// The back button has somewhere to go: out of a diff or the documents list, to the list.
+    pub fn can_go_back(&self) -> bool {
+        self.view.is_some() || self.docs_view.is_some()
+    }
+
+    pub fn can_go_forward(&self) -> bool {
+        self.forward.is_some() && !self.can_go_back()
+    }
+
+    /// Back to the list, from a diff or from the documents list, remembering where for
+    /// `go_forward`. Nothing on the list itself.
+    pub fn back(&mut self) {
+        if let Some(view) = self.view.take() {
+            let DiffView { root, file, full, wrap, scroll, .. } = view;
+            self.forward = Some(Place::Diff { root, path: file.path, full, wrap, scroll });
+        } else if let Some(i) = self.docs_view.take() {
+            self.forward = Some(Place::Docs(i));
+        }
+    }
+
+    /// Returns where the back button came from: the same diff at the same line, or the documents
+    /// list on the same document.
+    pub fn go_forward(&mut self) {
+        if !self.can_go_forward() {
+            return;
+        }
+        match self.forward.take() {
+            Some(Place::Docs(i)) if self.docs.is_some() => {
+                self.selected = Some(Sel::Docs);
+                self.docs_view = Some(i);
+                self.move_doc(0);
+            }
+            Some(Place::Diff { root, path, full, wrap, scroll }) => {
+                let found = self
+                    .groups
+                    .iter()
+                    .filter_map(|g| g.tree.as_ref().ok())
+                    .find(|t| t.root == root)
+                    .and_then(|t| t.files.iter().find(|f| f.path == path).map(|f| (t.clone(), f.clone())));
+                let Some((tree, file)) = found else {
+                    self.flash = Some((format!("{path} non è più tra i file cambiati"), std::time::Instant::now()));
+                    return;
+                };
+                let mut view = DiffView::open(&tree, &file, full, wrap);
+                view.scroll = scroll;
+                self.view = Some(view);
+                self.selected = Some(Sel::File(root, path));
+            }
+            _ => {}
+        }
     }
 
     /// The group whose pull request `p` opens: the open diff's, or the selected file's.
@@ -394,6 +466,12 @@ impl App {
         if self.announce_button.is_some_and(hit) {
             self.open_announce();
             return;
+        }
+        if self.back_button.is_some_and(hit) {
+            return self.back();
+        }
+        if self.forward_button.is_some_and(hit) {
+            return self.go_forward();
         }
         if self.docs_view.is_some() {
             let n = self.docs.as_ref().map_or(0, Vec::len);
@@ -794,6 +872,61 @@ mod tests {
         app.announce_button = Some(Rect { x: 60, y: 11, width: 11, height: 1 });
         app.click(65, 11);
         assert!(app.announce.is_some());
+    }
+
+    fn nav_buttons(app: &mut App) {
+        app.back_button = Some(Rect { x: 0, y: 0, width: 3, height: 1 });
+        app.forward_button = Some(Rect { x: 4, y: 0, width: 3, height: 1 });
+    }
+
+    #[test]
+    fn back_leaves_the_diff_and_forward_returns_to_the_same_line() {
+        let mut app = app_with_two_files();
+        nav_buttons(&mut app);
+        assert!(!app.can_go_back() && !app.can_go_forward());
+        app.move_by(1);
+        app.open();
+        app.view.as_mut().unwrap().scroll = 42;
+        app.click(1, 0);
+        assert!(app.view.is_none());
+        assert_eq!(app.selected, Some(Sel::File(PathBuf::from("/nowhere"), "b.rs".into())));
+        // Moving around the list keeps the way forward.
+        app.move_by(-1);
+        assert!(app.can_go_forward());
+        app.click(5, 0);
+        let view = app.view.as_ref().expect("forward reopens the diff");
+        assert_eq!((view.file.path.as_str(), view.scroll), ("b.rs", 42));
+        assert_eq!(app.selected, Some(Sel::File(PathBuf::from("/nowhere"), "b.rs".into())));
+        assert!(app.forward.is_none());
+    }
+
+    #[test]
+    fn back_and_forward_work_on_the_documents_list() {
+        let mut app = app_with_two_files();
+        let doc = |t: &str| crate::docs::Doc {
+            kind: crate::docs::Kind::Markdown,
+            title: t.into(),
+            target: format!("/tmp/{t}.md"),
+            at: 0,
+        };
+        app.docs = Some(vec![doc("one"), doc("two")]);
+        app.selected = Some(Sel::Docs);
+        app.open();
+        app.move_doc(1);
+        app.back();
+        assert_eq!(app.docs_view, None);
+        app.go_forward();
+        assert_eq!(app.docs_view, Some(1));
+    }
+
+    #[test]
+    fn a_faint_button_does_not_open_the_ticket_under_it() {
+        let mut app = app_with_two_files();
+        nav_buttons(&mut app);
+        app.ticket = Some(Ticket { key: "AB-1".into(), status: None, url: None });
+        app.click(1, 0);
+        app.click(5, 0);
+        assert!(app.flash.is_none(), "a click on a faint arrow reached the title: {:?}", app.flash);
     }
 
     #[test]

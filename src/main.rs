@@ -161,7 +161,7 @@ fn handle(app: &mut App, key: KeyEvent, height: u16, poke: &mpsc::Sender<worker:
     }
     if app.docs_view.is_some() {
         match key.code {
-            KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('h') | KeyCode::Left | KeyCode::Backspace => app.docs_view = None,
+            KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('h') | KeyCode::Left | KeyCode::Backspace => app.back(),
             KeyCode::Char('j') | KeyCode::Down => app.move_doc(1),
             KeyCode::Char('k') | KeyCode::Up => app.move_doc(-1),
             KeyCode::Char('g') | KeyCode::Home => app.move_doc(isize::MIN / 2),
@@ -173,7 +173,7 @@ fn handle(app: &mut App, key: KeyEvent, height: u16, poke: &mpsc::Sender<worker:
     }
     if let Some(view) = app.view.as_mut() {
         match key.code {
-            KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('h') | KeyCode::Left | KeyCode::Backspace => app.view = None,
+            KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('h') | KeyCode::Left | KeyCode::Backspace => app.back(),
             KeyCode::Char('j') | KeyCode::Down => view.scroll_by(1),
             KeyCode::Char('k') | KeyCode::Up => view.scroll_by(-1),
             KeyCode::Char('d') if ctrl => view.scroll_by(page / 2),

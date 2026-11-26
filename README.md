@@ -319,6 +319,12 @@ selects a file or a document, a second click on it opens it; a click on a pull r
 that pull request, and a click on the title the workspace's Jira ticket. A click on **PR → team**
 opens the message for the team; in its popup, a click places the cursor or presses a button.
 
+The **←** and **→** at the start of the title line are back and forward, for moving around
+without the keyboard: **←** leaves a diff or the design documents list for the list, **→** returns
+to the diff it left, at the same line (or to the documents list, on the same document). An arrow
+with nowhere to go is drawn faint. They stand in for the mouse's side buttons, which the Claude
+desktop app keeps for switching chats and never passes to its Terminal panel.
+
 ## Keys
 
 | Key | List | Diff |
