@@ -103,7 +103,9 @@ will merge into. The shell of that panel is started by the app, not by the chat,
 its environment names the chat: vaglio takes the chat that had the focus last (the app records
 `lastFocusedAt` for each), which is the one on screen when you type `vaglio`, and stays with it.
 The Section is read again every few seconds, so a chat filed or moved later takes its new
-Section's worktrees. `VAGLIO_CHAT=<chat id>` names the chat instead.
+Section's worktrees. A chat started from another one sits nested under it in the sidebar, with no
+Section of its own: it takes the Section of the chat it came from. `VAGLIO_CHAT=<chat id>` names
+the chat instead.
 
 What it reads sits under `<worktrees>/.workspaces/`, written by hooks of the chats:
 

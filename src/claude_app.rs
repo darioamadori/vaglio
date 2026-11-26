@@ -5,7 +5,9 @@
 //! `claude-code-sessions/*/*/<chat id>.json`): when vaglio starts, the chat on screen is the one
 //! focused last, and vaglio stays with it. The sidebar Section the chat is filed under is its
 //! workspace (`dframe-group-scopes` in `claude_desktop_config.json`), read again every round: a
-//! chat filed or moved while vaglio runs takes its new Section's worktrees.
+//! chat filed or moved while vaglio runs takes its new Section's worktrees. A chat started from
+//! another one sits nested under it, with no Section of its own: it takes its parent's
+//! (`spawnedFrom.sessionId` in its metadata).
 
 use std::path::PathBuf;
 
@@ -24,22 +26,37 @@ pub fn inside() -> bool {
     std::env::var("__CFBundleIdentifier").is_ok_and(|id| id == BUNDLE)
 }
 
-/// The chat that had the focus last, as `local_<uuid>`.
-pub fn focused_chat() -> Option<String> {
-    let sessions = std::fs::read_dir(app_dir().join("claude-code-sessions")).ok()?;
-    let files = sessions
+/// The metadata file of every chat, `claude-code-sessions/<account>/<org>/local_<uuid>.json`.
+fn chat_files() -> impl Iterator<Item = PathBuf> {
+    std::fs::read_dir(app_dir().join("claude-code-sessions"))
+        .into_iter()
+        .flatten()
         .flatten()
         .filter_map(|account| std::fs::read_dir(account.path()).ok())
         .flat_map(|orgs| orgs.flatten().filter_map(|org| std::fs::read_dir(org.path()).ok()))
         .flat_map(|chats| chats.flatten().map(|chat| chat.path()))
-        .filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("local_")) && p.extension().is_some_and(|e| e == "json"));
-    files
+        .filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("local_")) && p.extension().is_some_and(|e| e == "json"))
+}
+
+fn read_chat(path: &std::path::Path) -> Option<Value> {
+    serde_json::from_slice(&std::fs::read(path).ok()?).ok()
+}
+
+/// The chat that had the focus last, as `local_<uuid>`.
+pub fn focused_chat() -> Option<String> {
+    chat_files()
         .filter_map(|p| {
-            let v: Value = serde_json::from_slice(&std::fs::read(&p).ok()?).ok()?;
+            let v = read_chat(&p)?;
             Some((v["lastFocusedAt"].as_u64()?, v["sessionId"].as_str()?.to_string()))
         })
         .max()
         .map(|(_, id)| id)
+}
+
+/// The chat this one was started from, for a chat nested under another in the sidebar.
+fn parent_of(chat: &str) -> Option<String> {
+    let path = chat_files().find(|p| p.file_stem().is_some_and(|n| n == chat))?;
+    read_chat(&path)?["spawnedFrom"]["sessionId"].as_str().map(str::to_string)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -48,10 +65,23 @@ pub struct Section {
     pub name: String,
 }
 
-/// The sidebar Section the chat is filed under; `None` for a chat outside any.
+/// The sidebar Section the chat is filed under, or the one of the chat it was started from;
+/// `None` for a chat outside any.
 pub fn section_of(chat: &str) -> Option<Section> {
     let config: Value = serde_json::from_slice(&std::fs::read(app_dir().join("claude_desktop_config.json")).ok()?).ok()?;
-    find_section(&config, chat)
+    climb(&config, chat, parent_of)
+}
+
+/// The Section of the chat or of the nearest chat above it, a few levels up at most.
+fn climb(config: &Value, chat: &str, parent: impl Fn(&str) -> Option<String>) -> Option<Section> {
+    let mut chat = chat.to_string();
+    for _ in 0..5 {
+        if let Some(section) = find_section(config, &chat) {
+            return Some(section);
+        }
+        chat = parent(&chat)?;
+    }
+    None
 }
 
 fn find_section(config: &Value, chat: &str) -> Option<Section> {
@@ -90,5 +120,25 @@ mod tests {
         assert_eq!(find_section(&config, "local_b").map(|s| s.name), Some("Task one".into()));
         assert_eq!(find_section(&config, "local_c"), None);
         assert_eq!(find_section(&Value::Null, "local_a"), None);
+    }
+
+    #[test]
+    fn a_nested_chat_takes_the_section_of_the_chat_it_came_from() {
+        let config: Value = serde_json::from_str(
+            r#"{"preferences":{"epitaxyPrefs":{"dframe-group-scopes":{"scope-a":{
+                "groups":[{"id":"cg-1","name":"Task one"}],
+                "assignments":{"code:local_a":"cg-1"}}}}}}"#,
+        )
+        .unwrap();
+        let parent = |chat: &str| match chat {
+            "local_child" => Some("local_a".to_string()),
+            "local_grandchild" => Some("local_child".to_string()),
+            "local_loop" => Some("local_loop".to_string()),
+            _ => None,
+        };
+        assert_eq!(climb(&config, "local_child", parent).map(|s| s.id), Some("cg-1".into()));
+        assert_eq!(climb(&config, "local_grandchild", parent).map(|s| s.id), Some("cg-1".into()));
+        assert_eq!(climb(&config, "local_orphan", parent), None);
+        assert_eq!(climb(&config, "local_loop", parent), None);
     }
 }
