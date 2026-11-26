@@ -63,7 +63,8 @@ Any directory on your `PATH` works as the `--root`. After a `git pull`, run the 
 ## Run
 
 ```sh
-vaglio                         # the repo or worktree you are in
+vaglio                         # the repo or worktree you are in (inside herdr or the
+                               # Claude desktop app: the task's worktrees, see below)
 vaglio ~/wt/a ~/wt/b           # these worktrees, one group each
 ```
 
@@ -92,6 +93,28 @@ moves the tab only at the edges of a turn: when the prompt names a branch or tic
 `Stop`, to the last worktree the chat actually worked in (an edit, a git write, a `cd` there).
 A chat that only peeks at another branch leaves the pane where it is. A worktree
 that is removed simply drops out.
+
+### In the Claude desktop app
+
+In the Terminal panel beside a chat of the Claude desktop app, `vaglio` with no arguments
+follows **that chat's sidebar Section**: every chat filed under one Section works on one task,
+so the list is the worktrees of all of them, one group per worktree, each against the branch it
+will merge into. The shell of that panel is started by the app, not by the chat, so nothing in
+its environment names the chat: vaglio takes the chat that had the focus last (the app records
+`lastFocusedAt` for each), which is the one on screen when you type `vaglio`, and stays with it.
+The Section is read again every few seconds, so a chat filed or moved later takes its new
+Section's worktrees. `VAGLIO_CHAT=<chat id>` names the chat instead.
+
+What it reads sits under `<worktrees>/.workspaces/`, written by hooks of the chats:
+
+```
+<section id>.json     {"name", "worktrees": [{"path", ...}], "current"}   # every chat's worktrees
+<section id>.docs     design documents, as below
+<section id>.review   what /pr-review was last run with
+```
+
+`current`, the worktree a chat of the Section wrote in last, comes first with its `●`. The
+header shows the Section's name, and a ticket key in it works as in herdr.
 
 ### Config
 
@@ -249,7 +272,8 @@ listed to the top, so editing a page nobody listed adds nothing. In my setup a C
 a Claude Doc, or writes a `.md` file (memory, skills, `CLAUDE.md`, `README.md` and the like
 excluded), and an update line when it edits or renames a Notion page or a Claude Doc, edits a
 listed `.md` or moves it with `mv`. vaglio opens only what such a hook could have written: `https` links on
-claude.ai or Notion, and `.md` files that still exist. The row shows only inside herdr.
+claude.ai or Notion, and `.md` files that still exist. The row shows inside herdr and in the
+Claude desktop app (`<section id>.docs`).
 
 ## Review workspaces
 
@@ -348,7 +372,8 @@ vaglio --snapshot 90x24 $'\nfn' ~/some/worktree | less -R   # hunks only, second
 
 | File | Does |
 |---|---|
-| `src/source.rs` | which worktrees to show: arguments, the herdr workspace list, or the current repo |
+| `src/source.rs` | which worktrees to show: arguments, the herdr workspace list, the desktop chat's Section, or the current repo |
+| `src/claude_app.rs` | the Claude desktop app: the chat on screen and the Section it is filed under |
 | `src/config.rs` | where the worktrees, the main checkouts and the state files live |
 | `src/git.rs` | changed files and per-file diffs |
 | `src/diff.rs` | parses a unified diff into rows: line numbers, syntax colours, changed words |

@@ -3,6 +3,7 @@
 mod announce;
 mod app;
 mod cache;
+mod claude_app;
 mod clipboard;
 mod config;
 mod diff;
@@ -35,7 +36,9 @@ Mostra i file che ogni worktree ha cambiato rispetto al branch di integrazione
 (origin/develop se esiste, altrimenti origin/main), con il diff di ciascuno.
 
 Senza argomenti, dentro herdr segue il workspace (lista scritta da un hook);
-fuori da herdr mostra il repo della directory corrente. Percorsi in
+nel Terminale dell'app Claude segue la chat che hai davanti quando lo apri:
+i worktree di tutte le chat della sua sezione (VAGLIO_CHAT=<id chat> per
+sceglierla). Altrove mostra il repo della directory corrente. Percorsi in
 ~/.config/vaglio/config.json.
 
 vaglio --check-token [PATH]   prova il token Bitbucket sul repo di PATH (default: qui):
