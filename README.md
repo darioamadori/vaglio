@@ -21,7 +21,8 @@ exact words that changed.
      Nessuna PR   p per crearla
      M app/routes/checkout.tsx                                      +30 −6
      M app/components/CartSummary.tsx                               +14 −2
- j/k muovi · ⏎ apri · p PR · y copia path · r aggiorna · q esci
+
+   Design doc  2                                                PR → team
 ```
 
 Press <kbd>Enter</kbd> and the list gives way to the diff, full pane:
@@ -253,7 +254,7 @@ scopes also does. `vaglio --check-jira AB-12` prints the ticket's status, or why
 
 ## Design documents
 
-Pinned at the foot of the list, **design doc** counts the design documents the chats of the
+At the left of the pane's bottom line, with **PR → team** on its right, **design doc** counts the design documents the chats of the
 workspace have written: published artifacts, Notion pages, Claude Docs and Markdown files.
 <kbd>Enter</kbd> on it lists them, newest first; <kbd>Enter</kbd> on one opens it where it
 belongs, not in the terminal: a Notion page in the Notion app, an artifact or a Claude Doc in the
@@ -326,6 +327,8 @@ with nowhere to go is drawn faint. They stand in for the mouse's side buttons, w
 desktop app keeps for switching chats and never passes to its Terminal panel.
 
 ## Keys
+
+The list shows no key legend: the keys are these.
 
 | Key | List | Diff |
 |---|---|---|

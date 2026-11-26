@@ -874,6 +874,19 @@ mod tests {
         assert!(app.announce.is_some());
     }
 
+    #[test]
+    fn the_team_button_wins_over_the_documents_row_on_the_same_line() {
+        let mut app = app_with_two_files();
+        let pr = crate::pr::Pr { id: 7, title: "x".into(), state: "OPEN".into(), draft: false, url: "https://example.com/pr/7".into() };
+        app.groups[0].pr = Some(PrStatus::Found(pr));
+        app.docs = Some(Vec::new());
+        app.docs_row_area = Some(Rect { x: 0, y: 11, width: 71, height: 1 });
+        app.announce_button = Some(Rect { x: 60, y: 11, width: 11, height: 1 });
+        app.click(65, 11);
+        assert!(app.announce.is_some());
+        assert_ne!(app.selected, Some(Sel::Docs));
+    }
+
     fn nav_buttons(app: &mut App) {
         app.back_button = Some(Rect { x: 0, y: 0, width: 3, height: 1 });
         app.forward_button = Some(Rect { x: 4, y: 0, width: 3, height: 1 });
