@@ -268,7 +268,7 @@ workspace have written: published artifacts, Notion pages, Claude Docs and Markd
 <kbd>Enter</kbd> on it lists them, newest first; <kbd>Enter</kbd> on one opens it where it
 belongs, not in the terminal: a Notion page in the Notion app, an artifact or a Claude Doc in the
 default browser, a Markdown file in VS Code (each falling back to the system default).
-<kbd>y</kbd> copies its link or path.
+<kbd>c</kbd> copies its link or path.
 
 The list is a state file next to the other two, one JSON object per line:
 
@@ -337,7 +337,7 @@ desktop app keeps for switching chats and never passes to its Terminal panel.
 
 ## Keys
 
-The list shows no key legend: the keys are these.
+No screen shows a key legend: the keys are these.
 
 | Key | List | Diff |
 |---|---|---|
@@ -354,7 +354,7 @@ The list shows no key legend: the keys are these.
 | <kbd>p</kbd> | open the pull request | open the pull request |
 | <kbd>t</kbd> | open the Jira ticket the workspace is named after | same |
 | <kbd>s</kbd> | the message for the team about the open pull requests | same |
-| <kbd>y</kbd> | copy the file's path, relative to its worktree | same |
+| <kbd>c</kbd> | copy the file's path, relative to its worktree | same |
 | <kbd>r</kbd> | refresh now, pull requests included | |
 | <kbd>q</kbd> | quit | |
 

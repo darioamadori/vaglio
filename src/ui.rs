@@ -44,35 +44,25 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     f.render_widget(Paragraph::new(rule(area.width)), Rect { y: area.y + 1, height: 1, ..area });
     let body = Rect { y: area.y + 2, height: area.height - 3, ..area };
     let footer = Rect { y: area.bottom() - 1, height: 1, ..area };
+    // No key legend anywhere: the footer holds the buttons, the documents row and the last message.
+    let flash = flash.map(|l| l.spans).unwrap_or_default();
     if app.docs_view.is_some() {
         f.render_widget(Paragraph::new(docs_title(app, title.width)), title);
         draw_docs(f, app, body);
-        let hints = keys(&[("j/k", "muovi"), ("⏎", "apri"), ("y", "copia link"), ("esc", "lista")]);
-        draw_footer(f, app, Vec::new(), flash.unwrap_or(hints).spans, footer);
+        draw_footer(f, app, Vec::new(), flash, footer);
     } else if let Some(view) = app.view.as_mut() {
         view.layout(body.width, body.height);
         let view = app.view.as_ref().unwrap();
         f.render_widget(Paragraph::new(diff_title(view, &review_badge(app), title.width)), title);
         draw_diff(f, view, body);
-        let hints = keys(&[
-            ("j/k", "scorri"),
-            ("n/N", "modifica"),
-            ("f", if view.full { "solo hunk" } else { "file intero" }),
-            ("w", "a capo"),
-            ("[/]", "file"),
-            ("p", "PR"),
-            ("y", "copia path"),
-            ("esc", "lista"),
-        ]);
-        draw_footer(f, app, Vec::new(), flash.unwrap_or(hints).spans, footer);
+        draw_footer(f, app, Vec::new(), flash, footer);
     } else {
         f.render_widget(Paragraph::new(list_title(app, title.width)), title);
-        // No key legend under the list: the footer holds the documents row and the last message.
         let list = if app.docs.is_some() && body.height > 2 { Rect { height: body.height - 1, ..body } } else { body };
         app.list_area = list;
         draw_list(f, app, list);
         let docs = if app.docs.is_some() { docs_row(app) } else { Vec::new() };
-        draw_footer(f, app, docs, flash.map(|l| l.spans).unwrap_or_default(), footer);
+        draw_footer(f, app, docs, flash, footer);
     }
     if app.announce.is_some() {
         draw_announce(f, app, area);
@@ -87,8 +77,8 @@ const ANNOUNCE_BUTTON: &str = " PR → team ";
 const BACK_BUTTON: &str = " ← ";
 const FORWARD_BUTTON: &str = " → ";
 
-/// The footer: back and forward, then the documents row when given, then `rest` (the key hints
-/// or the last message), and the button for the team's message on the right.
+/// The footer: back and forward, then the documents row when given, then `rest` (the last
+/// message), and the button for the team's message on the right.
 ///
 /// Back and forward are there for moving around with the mouse alone: the app keeps the mouse's
 /// side buttons for switching chats. One with nowhere to go is drawn faint, and a click on it does
@@ -132,16 +122,10 @@ fn draw_footer(f: &mut Frame, app: &mut App, docs: Vec<Span<'static>>, rest: Vec
 fn draw_announce(f: &mut Frame, app: &mut App, popup: Rect) {
     let Some(a) = app.announce.as_mut() else { return };
     let c = p();
-    let hints = if a.can_send {
-        keys(&[("esc", "chiudi"), ("^s", "invia"), ("^y", "copia")])
-    } else {
-        keys(&[("esc", "chiudi"), ("^s", "copia")])
-    };
     let block = Block::bordered()
         .border_type(BorderType::Rounded)
         .border_style(fg(c.border))
-        .title(Span::styled(format!(" Messaggio per {} ", a.channel), bold(c.text)))
-        .title_bottom(hints);
+        .title(Span::styled(format!(" Messaggio per {} ", a.channel), bold(c.text)));
     let inner = block.inner(popup);
     f.render_widget(Clear, popup);
     f.render_widget(block, popup);
@@ -192,19 +176,6 @@ fn draw_announce(f: &mut Frame, app: &mut App, popup: Rect) {
     let send_x = bottom.right().saturating_sub(sw + 1);
     a.send_button = Rect { x: send_x, width: sw, ..bottom };
     a.close_button = Rect { x: send_x.saturating_sub(cw + 2), width: cw, ..bottom };
-}
-
-fn keys(pairs: &[(&str, &str)]) -> Line<'static> {
-    let c = p();
-    let mut spans = vec![Span::raw(" ")];
-    for (i, (k, what)) in pairs.iter().enumerate() {
-        if i > 0 {
-            spans.push(Span::styled(" · ", fg(c.muted)));
-        }
-        spans.push(Span::styled(k.to_string(), bold(c.text2)));
-        spans.push(Span::styled(format!(" {what}"), fg(c.muted)));
-    }
-    Line::from(spans)
 }
 
 fn counts(added: Option<u32>, deleted: Option<u32>) -> Vec<Span<'static>> {

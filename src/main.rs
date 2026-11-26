@@ -145,7 +145,7 @@ fn handle(app: &mut App, key: KeyEvent, height: u16, poke: &mpsc::Sender<worker:
             app.open_pr();
             return true;
         }
-        KeyCode::Char('y') => {
+        KeyCode::Char('c') => {
             app.copy_path();
             return true;
         }

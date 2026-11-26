@@ -22,9 +22,9 @@ pub enum Mode {
 pub struct Palette {
     /// Titles, file names, the text of a message.
     pub text: Color,
-    /// Branch names, key hints, PR titles.
+    /// Branch names, PR titles.
     pub text2: Color,
-    /// Directories, counts, hints' labels: everything that should step back.
+    /// Directories, counts: everything that should step back.
     pub muted: Color,
     /// Rules between parts of the pane.
     pub rule: Color,
